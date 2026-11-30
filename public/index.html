@@ -755,6 +755,14 @@
             </div>
           </section>
 
+          <section id="compute-panel" class="span-12 card" hidden>
+            <div class="card-head"><h2>Compute workspaces</h2><button type="button" id="compute-refresh">Refresh</button></div>
+            <form id="compute-create"><label>Workspace name <input name="workspace" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="arm-build"></label> <button>Reserve ARM64 workspace</button></form>
+            <div id="compute-list"></div>
+            <dialog id="compute-token"><h3>Workspace access</h3><p>Copy the workspace ID and token for your agent.</p><textarea readonly id="compute-secret" aria-label="Workspace credentials"></textarea><form method="dialog"><button>Done</button></form></dialog>
+            <pre id="compute-result" role="status"></pre>
+          </section>
+
           <section id="apps" class="span-12 card">
             <div class="card-head">
               <h2>Managed Apps</h2>
@@ -1656,6 +1664,13 @@
     function setUnlocked(unlocked) {
       if (!unlocked && window.closeCredentialDialogs) window.closeCredentialDialogs();
       agentConnected = unlocked;
+      if (!unlocked) {
+        document.getElementById("compute-panel").hidden = true;
+        document.getElementById("compute-list").replaceChildren();
+        document.getElementById("compute-result").textContent = "";
+        document.getElementById("compute-token").close();
+        document.getElementById("compute-secret").value = "";
+      }
       document.querySelectorAll("[data-action]").forEach((button) => {
         button.disabled = !unlocked || actionRunning || button.dataset.requiresDns === "true";
       });
@@ -1886,6 +1901,8 @@
         setUnlocked(true);
         setAuthResult("Connected", "ok");
         renderAgent(data);
+        document.getElementById("compute-panel").hidden = !latestCapabilities.workspacesV1;
+        if (latestCapabilities.workspacesV1) loadWorkspaces();
         if (!options.silent) {
           output.textContent = JSON.stringify(data, null, 2);
         } else if (output.textContent.startsWith("Sign in with")) {
@@ -2331,6 +2348,8 @@
         setUnlocked(true);
         setAuthResult("Connected", "ok");
         renderAgent(data);
+        computePanel.hidden = !latestCapabilities.workspacesV1;
+        if (!computePanel.hidden) loadWorkspaces();
         output.textContent = "Agent unlocked successfully. Hosted operations are enabled for this browser.";
       } catch (error) {
         localStorage.removeItem("poolctlAgentToken");
@@ -2367,6 +2386,76 @@
         setButtonLoading(refresh, false);
       }
     }
+
+    const computePanel = document.getElementById("compute-panel");
+    const computeResult = document.getElementById("compute-result");
+    const computeDialog = document.getElementById("compute-token");
+    const computeSecret = document.getElementById("compute-secret");
+    computeDialog.addEventListener("close", () => { computeSecret.value = ""; });
+
+    async function loadWorkspaces() {
+      try {
+        const data = await agentFetch("/workspaces");
+        if (computePanel.hidden) return;
+        const list = document.getElementById("compute-list");
+        list.replaceChildren();
+        for (const ws of data.workspaces) {
+          const row = document.createElement("p");
+          row.append(document.createTextNode([ws.name, ws.id, ws.phase, ws.slot?.node, ws.runs?.[0]?.phase, ws.message].filter(Boolean).join(" · ") + " "));
+          for (const action of ["Inspect", "Run", "Pause", "Rotate token", "Release"]) {
+            const button = document.createElement("button");
+            button.textContent = action;
+            button.onclick = async () => {
+              const path = "/workspaces/" + encodeURIComponent(ws.id);
+              button.disabled = true;
+              try {
+                let result;
+                if (action === "Inspect") result = await agentFetch(path);
+                if (action === "Run") {
+                  const command = window.prompt("Command to run in this workspace");
+                  if (!command) return;
+                  result = await agentFetch(path + "/runs", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), command }) });
+                }
+                if (action === "Pause") {
+                  if (!window.confirm("Stop the current command and keep the workspace files?")) return;
+                  result = await agentFetch(path + "/pause", { method: "POST" });
+                }
+                if (action === "Rotate token") {
+                  if (!window.confirm("Replace the credential for " + ws.name + "?")) return;
+                  result = await agentFetch(path + "/token", { method: "POST" });
+                  if (!computePanel.hidden) {
+                    computeSecret.value = ws.id + "\n" + result.token;
+                    computeDialog.showModal();
+                  }
+                }
+                if (action === "Release") {
+                  if (!window.confirm("Release " + ws.name + " and permanently delete its files?")) return;
+                  result = await agentFetch(path, { method: "DELETE" });
+                }
+                if (!computePanel.hidden) computeResult.textContent = JSON.stringify(result.workspace, null, 2);
+                await loadWorkspaces();
+              } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
+              finally { button.disabled = false; }
+            };
+            row.append(button);
+          }
+          list.append(row);
+        }
+      } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
+    }
+    document.getElementById("compute-refresh").onclick = loadWorkspaces;
+    document.getElementById("compute-create").onsubmit = async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      try {
+        const data = await agentFetch("/workspaces", { method: "POST", body: JSON.stringify({ name: form.elements.workspace.value, architecture: "arm64" }) });
+        if (computePanel.hidden) return;
+        computeSecret.value = data.workspace.id + "\n" + data.token;
+        computeDialog.showModal();
+        form.reset();
+        await loadWorkspaces();
+      } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
+    };
 
     saveToken.addEventListener("click", unlockAgent);
     lockAgent.addEventListener("click", lockAgentSession);

@@ -169,3 +169,10 @@ func (s *State) ensure() {
 		s.Apps = make(map[string]AppState)
 	}
 }
+
+// Reservation returns the resource request used when rendering an app job,
+// including defaults for applications recorded by older poolctl versions.
+func (a App) Reservation() (cpuMHz, memoryMB int) {
+	a = appWithDefaults(a)
+	return a.CPU, a.MemoryMB
+}

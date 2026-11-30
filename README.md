@@ -235,3 +235,7 @@ Enabled agents offer **Secrets & registry** per app and **Registry connections**
 for private GHCR pulls. Save encrypted drafts, then explicitly apply and verify
 only the selected app. Existing apps and older agents retain their current
 behavior. See [the managed credentials guide](docs/managed-credentials.md).
+
+## Agent compute workspaces
+
+Operators can enroll bounded ARM64 worker capacity for private, detached compute. A workspace keeps its files between runs and releases its storage after explicit cleanup. See [workspace operations and enrollment](docs/compute-workspaces.md).

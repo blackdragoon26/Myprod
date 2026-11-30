@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+locked=false
+if test "$1" = locked; then locked=true; shift; fi
+cd /runtime/workspace
+# The operator seeds this root-owned marker on a size-limited filesystem.
+# Refuse stale aliases, ordinary directories on the allocation disk, or a
+# missing mount. A user command can write only below data/.
+test "$(stat -c '%u:%a' .)" = 0:755
+test "$(cat .poolctl-slot)" = "$2"
+test "$(stat -c %d .)" != "$(stat -c %d /)"
+for path in /alloc /local; do
+    if test -d "$path"; then test "$(stat -c %d .)" != "$(stat -c %d "$path")"; fi
+done
+blocks=$(stat -f -c %b .)
+size=$(stat -f -c %S .)
+test "$blocks" -gt 0 && test "$blocks" -le "$((8589934592 / size))"
+if test "$locked" = false; then
+    exec flock --exclusive --nonblock --close .gate "$0" locked "$@"
+fi
+# A delayed submission cannot acquire this volume after its workspace released it.
+mkdir -p .retired
+case "$1" in
+  scrub)
+    if test -f .lease; then test "$(cat .lease)" = "$3"; fi
+    if test -d data; then find data -xdev -depth -delete; fi
+    test ! -e data
+    touch ".retired/$3"
+    rm -f .lease
+    ;;
+  run)
+    test ! -e ".retired/$3"
+    if test ! -f .lease; then
+        test ! -e data
+        # Atomic first-owner claim. Only the trusted launcher can write here.
+        (set -C; printf '%s\n' "$3" > .lease)
+    fi
+    test "$(cat .lease)" = "$3"
+    mkdir -p data
+    chown 65534:65534 data
+    cd /
+    exec env -i HOME=/workspace/data PATH=/usr/local/bin:/usr/bin:/bin TMPDIR=/tmp \
+      /usr/sbin/chroot --userspec=65534:65534 --groups=65534 /runtime /bin/sh -c \
+      'cd /workspace/data && mkdir -p .tmp && exec /bin/sh -c "$1"' sh "$(printf '%s' "$4" | base64 -d)"
+    ;;
+  *) exit 64 ;;
+esac

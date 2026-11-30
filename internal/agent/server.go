@@ -28,6 +28,7 @@ const (
 )
 
 type server struct {
+	compute       *workspaceManager
 	addr          string
 	store         pool.Store
 	token         string
@@ -86,6 +87,7 @@ type response struct {
 }
 
 type agentCapabilities struct {
+	WorkspacesV1          bool `json:"workspacesV1"`
 	AppSecretsV1          bool `json:"appSecretsV1"`
 	RegistryConnectionsV1 bool `json:"registryConnectionsV1"`
 	ManagedAppLifecycleV2 bool `json:"managedAppLifecycleV2"`
@@ -212,6 +214,19 @@ func Serve(args []string) error {
 	}
 
 	mux := http.NewServeMux()
+	if path := os.Getenv("POOLCTL_COMPUTE_CONFIG"); path != "" {
+		s.compute, err = loadCompute(path, storeDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "compute disabled: %v\n", err)
+		} else {
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); s.scheduleWorkspaces(ctx) }()
+			defer func() { cancel(); <-done; s.compute.writer.Close() }()
+		}
+	}
+	mux.HandleFunc("/__poolctl/api/workspaces", s.handleWorkspace)
+	mux.HandleFunc("/__poolctl/api/workspaces/", s.handleWorkspace)
 	if os.Getenv("POOLCTL_MANAGED_CREDENTIALS") == "true" {
 		s.secretRequest, err = newNomadSecretClient()
 		if err != nil {
@@ -418,6 +433,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Resources: s.readNodeResources(r.Context()),
 		DNS:       s.dnsCapability(),
 		Capabilities: agentCapabilities{
+			WorkspacesV1:          s.compute != nil,
 			AppSecretsV1:          s.secretRequest != nil,
 			RegistryConnectionsV1: s.secretRequest != nil,
 			ManagedAppLifecycleV2: true,

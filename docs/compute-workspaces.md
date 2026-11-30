@@ -1,0 +1,99 @@
+# Agent compute workspaces
+
+A workspace leases a private worker-local filesystem until the operator or its scoped agent releases it. Each command runs as a separate ARM64 Nomad batch job. Closing the client leaves the job running. After exit, Nomad frees its CPU and memory. A later command uses the same files. Pause stops the current command. Resume means submitting a new command against the retained files. Program checkpoints belong in that directory.
+
+## Operator and agent workflow
+
+Sign in to the hosted dashboard and open **Compute workspaces**. Reserve a named workspace and copy its ID and credential from the one-time dialog. Give the agent only those two values. **Inspect** shows the assigned worker, waiting reason, recent runs, output tails and exit codes. **Rotate token** invalidates the previous credential. **Release** revokes access immediately, waits for running work to stop and scrubs storage before allowing reassignment.
+
+The API base is `https://api.sankalpjha.dev/__poolctl/api`. Supply credentials via a secret manager or private environment. All paths below are relative to that base.
+
+| Request | Credential | Result |
+| --- | --- | --- |
+| `POST /workspaces` with `{"name":"parser-build","architecture":"arm64"}` | Operator | Workspace ID and one-time token |
+| `GET /workspaces` | Operator | Reservations, latest run state and queue |
+| `GET /workspaces/{id}` | Operator or workspace | Placement, run history, recent output and cleanup state |
+| `POST /workspaces/{id}/runs` with `{"id":"build-1","command":"make test"}` | Operator or workspace | Queued detached run. Retry the same ID and command after a lost response |
+| `POST /workspaces/{id}/pause` | Operator or workspace | Stop active command and retain files |
+| `PUT` or `GET /workspaces/{id}/files?path=project/source.c` | Operator or workspace | Upload or download one regular file during a running allocation |
+| `POST /workspaces/{id}/token` | Operator | Rotate credential |
+| `DELETE /workspaces/{id}` | Operator or workspace | Revoke and queue cleanup. Poll as operator until the record disappears |
+
+For example, a local agent can stage a source archive, disconnect through the build, and fetch the result. Set `WS` to the workspace API URL including its ID. Use `GET "$WS"` to check state between commands.
+
+```sh
+curl -fsS -H "Authorization: Bearer $WS_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"id":"stage","command":"sleep 900"}' "$WS/runs"
+# Once runs[-1].phase is running, upload up to 4 MiB per file.
+curl -fsS -H "Authorization: Bearer $WS_TOKEN" --upload-file source.tar.gz \
+  "$WS/files?path=source.tar.gz"
+curl -fsS -X POST -H "Authorization: Bearer $WS_TOKEN" "$WS/pause"
+# Wait for stage to reach paused. The new run can outlive this client.
+curl -fsS -H "Authorization: Bearer $WS_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"id":"build-1","command":"tar xzf source.tar.gz && make test >build.log 2>&1"}' "$WS/runs"
+curl -fsS -H "Authorization: Bearer $WS_TOKEN" "$WS"
+# After build-1 finishes, start another transfer window for the saved log.
+curl -fsS -H "Authorization: Bearer $WS_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"id":"collect","command":"sleep 300"}' "$WS/runs"
+# Wait for collect to be running.
+curl -fsS -H "Authorization: Bearer $WS_TOKEN" "$WS/files?path=build.log" -o build.log
+# Explicitly discard the workspace when finished.
+curl -fsS -X DELETE -H "Authorization: Bearer $WS_TOKEN" "$WS"
+```
+
+File transfers run as the workspace user and replace uploads atomically. Split larger artifacts into chunks in the workspace. Runtime networking is disabled. Upload source and dependencies or include the required toolchain in the enrolled image. An agent that requires an external model API can orchestrate remote commands from its own connected runtime. Offline binaries and build scripts can run entirely on the worker.
+
+One command can be active per workspace. The scheduler retains the most recent 16 runs and a deduplication receipt for each of up to 4,096 run IDs per workspace. Each command is limited to 8 KiB, and each output stream returns its last 4 KiB. Up to 64 workspaces can be active or waiting. There is no idle expiry. The slot stays bound to its original worker.
+
+## Protecting the application pool
+
+The feature defaults off. Compute uses the separate `myprod-compute` Nomad namespace, priority 1 batch jobs and pinned worker, OS and architecture constraints. It exposes no service or public port. The scheduler reads managed app state and writes only its own ledger. It never performs app deployment or changes node eligibility, reservations, firewall rules or cluster preemption settings.
+
+Before submission the scheduler budgets the full configured compute envelope, registered apps that can land on the worker, live non-compute allocations, and an additional allocation sized for the largest eligible app rollout. It leaves at least 500 MHz and 512 MiB for the host and respects larger configured Nomad reservations. It checks current available memory and allocation disk headroom. Nomad enforces placement, while Docker enforces hard CPU, memory and PID caps. During a run, the scheduler can stop compute when backend headroom is consumed or the worker comes under disk or memory pressure. CPU limits do not guarantee backend latency under shared I/O. Measure backend latency during the first canary before increasing the compute envelope.
+
+The image launcher verifies a bounded slot mount and a root-owned slot directory, serializes jobs against that volume and drops to UID/GID 65534 inside a read-only inner root. The writable project directory sits on the slot filesystem. Nomad task directories, Docker sockets and worker filesystem paths are outside that root. Completed release leaves a small root-owned ID marker so a delayed old submission cannot reclaim the slot.
+
+## Enroll the first ARM64 slot
+
+Enrollment is a separate infrastructure change. Read the deployment and node runbooks, inspect the live worker and its allocations, back up affected configuration and use a maintenance window for any required Nomad client restart. Never enroll the control plane. Keep the CachyOS laptop outside this rollout.
+
+1. Build `compute/image` for Linux ARM64, run `compute/smoke.sh IMAGE` locally, and publish the reviewed image to a registry the worker can pull. Record its immutable manifest digest.
+2. Prepare one empty, private, persistent filesystem per slot. Use a dedicated data device or a fully allocated fixed-size filesystem image. Size it at most 8 GiB, budget inodes, use `nodev,nosuid` and allow executable build outputs. Keep its root owned by root with mode 0755. Place a root-owned, mode 0444 file named `.poolctl-slot` at its root containing exactly the slot volume name and a newline. Verify the mount device, capacity and persistence with `findmnt` and `df`. Keep the underlying mountpoint empty so a failed mount cannot pass the marker check. Distinct slots must have distinct filesystems. Reserve backing capacity before enrollment so writes cannot grow into the system disk.
+3. Declare a writable static host volume in the existing worker Nomad client configuration. For example, add this block **inside the worker's existing client block**. The host path is chosen by the operator.
+
+   ```hcl
+   host_volume "compute-arm-1" {
+     path      = "/srv/myprod-compute/arm-1"
+     read_only = false
+   }
+   ```
+
+4. Verify the node is joined, ready, eligible and unreserved. Check its Nomad fingerprint, available memory, disk and existing backend requests. Verify the Docker driver permits the launcher's standard CHOWN, SYS_CHROOT, SETUID and SETGID capabilities and cleanup's DAC_OVERRIDE and FOWNER. Only the trusted launcher runs with these capabilities. Create the dedicated Nomad namespace with `nomad namespace apply myprod-compute` using operator access.
+5. Put the following JSON in a root-managed config file. Set `POOLCTL_COMPUTE_CONFIG` to its absolute path in the agent environment and follow the existing Oracle binary rollout procedure. Replace the digest placeholder. Keep a single scheduler for each agent store. Linux releases its scheduler lock on process exit.
+
+   ```json
+   {
+     "image": "registry.example/myprod-compute@sha256:REPLACE_WITH_REVIEWED_MANIFEST_DIGEST",
+     "slots": [
+       {"node":"oracle-worker-1","volume":"compute-arm-1","cpuMHz":250,"memoryMB":256}
+     ]
+   }
+   ```
+
+6. Verify the authenticated status capability `workspacesV1`, browser controls and unchanged backend allocations. Create one workspace and submit a small build. Disconnect, inspect output, pause, read saved files, release, and verify the next reservation gets an empty project directory. Run the deployment runbook's service, SSH, sudo, WireGuard and public smoke checks. A clientless scheduler validation cannot establish worker mount or Docker-driver compatibility.
+
+## Recovery and rollback
+
+The agent stores its atomic, mode-0600 records in `workspaces/` under the hosted store. Records contain token digests, queued commands, run receipts and bounded output. Protect both the ledger and the slot data. Never include secrets in a command: Nomad retains job specifications and log records until garbage collection. Release deletes workspace files; backup retention and storage-media erasure are separate operator concerns.
+
+A lost submission response is reconciled using the persisted Nomad job ID. An unconfirmed submission is surfaced for inspection and is never automatically rerun. Pause it and submit a fresh ID after checking the result. If cleanup fails, the slot remains quarantined. Inspect its cleanup run, correct the mount, capacity or worker issue, and retry **Release** as operator. Preserve the original slot definition until cleanup finishes. A disconnected worker may delay release. If a node is lost permanently, recover the ledger and storage together before reassignment.
+
+Drain compute use by releasing workspaces before removing an enrollment or downgrading the agent. Removing the environment variable disables the API and scheduler. Already submitted Nomad jobs keep their own lifecycle and need operator reconciliation if the feature is disabled prematurely.
+
+See [Oracle agent deployment](deployment.md), [node operations](agent-runbook.md) and [worker reservations](reserved-worker-context.md).
+
+## Local verification
+
+From the repository root run `go test -race ./...`, `go vet ./...`, `docker build -t myprod-compute:test compute/image`, `compute/smoke.sh myprod-compute:test` and `compute/nomad-smoke.sh`. The image smoke builds and executes a C program across separate containers, exercises file transfer and checks stale-lease rejection. The Nomad smoke submits both job types to the repository-pinned server in a disposable, clientless cluster. Neither smoke uses Oracle credentials.
+
+A local ARM64 VM canary also exercised the complete path with Nomad 2.0.4, Docker, the hosted-agent HTTP handlers and a separate HTTP backend allocation. It uploaded C source through the scoped API, stopped the staging run, compiled and executed the program in a new allocation, fetched its saved result, and released the workspace. A second workspace reused the same slot and verified that the original source, executable and result were absent. The backend returned HTTP 200 during compute and retained its original allocation ID after both releases.

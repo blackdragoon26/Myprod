@@ -1,0 +1,72 @@
+package agent
+
+import (
+	"encoding/base64"
+	"strings"
+)
+
+const workspaceNamespace = "myprod-compute"
+const workspaceQuery = "?namespace=" + workspaceNamespace
+
+type fields = map[string]any
+
+// workspaceJob accepts only an enrolled slot and the command data. Both job
+// types run in the compute namespace, with no application or operator secrets.
+func workspaceJob(id, workspaceID string, slot computeSlot, image, script string, scrub bool) fields {
+	args := []string{"run", slot.Volume, workspaceID, base64.StdEncoding.EncodeToString([]byte(script))}
+	caps := []string{"chown", "sys_chroot", "setuid", "setgid"}
+	if scrub {
+		args = []string{"scrub", slot.Volume, workspaceID}
+		caps = []string{"dac_override", "fowner"}
+	}
+	driver := fields{
+		"image":           image,
+		"entrypoint":      []string{"/usr/local/bin/workspace-launch"},
+		"args":            args,
+		"network_mode":    "none",
+		"readonly_rootfs": true,
+		"cap_drop":        []string{"ALL"},
+		"cap_add":         caps,
+		"security_opt":    []string{"no-new-privileges"},
+		"cpu_hard_limit":  true,
+		"pids_limit":      128,
+		// Nomad encodes nested Docker driver blocks as lists of maps.
+		"logging": []fields{{"type": "json-file", "config": []fields{{"max-file": "2", "max-size": "1m"}}}},
+	}
+	task := fields{
+		"Name":         "compute",
+		"Driver":       "docker",
+		"User":         "0", // the trusted launcher drops to nobody before invoking the command
+		"Config":       driver,
+		"Resources":    fields{"CPU": slot.CPU, "MemoryMB": slot.MemoryMB},
+		"LogConfig":    fields{"MaxFiles": 2, "MaxFileSizeMB": 1},
+		"VolumeMounts": []fields{{"Volume": "data", "Destination": "/runtime/workspace"}},
+	}
+	group := fields{
+		"Name":             "workspace",
+		"Count":            1,
+		"Tasks":            []fields{task},
+		"RestartPolicy":    fields{"Attempts": 0, "Mode": "fail"},
+		"ReschedulePolicy": fields{"Attempts": 0, "Unlimited": false},
+		"Volumes":          fields{"data": fields{"Name": "data", "Type": "host", "Source": slot.Volume}},
+	}
+	job := fields{
+		"ID":          id,
+		"Name":        id,
+		"Namespace":   workspaceNamespace,
+		"Type":        "batch",
+		"Priority":    1,
+		"Datacenters": []string{"pool"},
+		"Constraints": []fields{
+			{"LTarget": "${node.unique.name}", "Operand": "=", "RTarget": slot.Node},
+			{"LTarget": "${attr.kernel.name}", "Operand": "=", "RTarget": "linux"},
+			{"LTarget": "${attr.cpu.arch}", "Operand": "=", "RTarget": "arm64"},
+		},
+		"TaskGroups": []fields{group},
+	}
+	return fields{"Job": job, "EnforceIndex": true, "JobModifyIndex": 0}
+}
+
+func jobPath(id string) string             { return "/v1/job/" + id }
+func terminalAllocation(state string) bool { return state == "complete" || state == "failed" }
+func isWorkspaceToken(token string) bool   { return strings.HasPrefix(token, "ws1_") }
