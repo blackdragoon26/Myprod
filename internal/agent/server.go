@@ -58,6 +58,7 @@ type nomadJobStatus struct {
 	Allocations []struct {
 		ID               string `json:"ID"`
 		EvalID           string `json:"EvalID"`
+		DeploymentID     string `json:"DeploymentID"`
 		JobID            string `json:"JobID"`
 		NodeName         string `json:"NodeName"`
 		ClientStatus     string `json:"ClientStatus"`
@@ -1042,10 +1043,19 @@ func deploymentVerified(raw []byte, jobName, expectedNode, evalID string) (bool,
 		}
 		statuses = []nomadJobStatus{status}
 	}
+	// Nomad may schedule later batches under another evaluation in the same deployment.
+	deployments := map[string]bool{}
+	for _, status := range statuses {
+		for _, a := range status.Allocations {
+			if a.JobID == jobName && a.EvalID == evalID && a.DeploymentID != "" {
+				deployments[a.DeploymentID] = true
+			}
+		}
+	}
 	seen := 0
 	for _, status := range statuses {
 		for _, allocation := range status.Allocations {
-			if allocation.JobID != jobName || (evalID != "" && allocation.EvalID != evalID) {
+			if allocation.JobID != jobName || (evalID != "" && allocation.EvalID != evalID && !deployments[allocation.DeploymentID]) {
 				continue
 			}
 			seen++

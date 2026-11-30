@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -48,10 +50,17 @@ func imageRegistry(image string) string {
 	return ""
 }
 func (s *server) renderAppJob(ctx context.Context, cfg pool.Config, name string) (pool.RenderedFile, error) {
+	if _, err := os.Stat(s.store.CredentialDeploymentMarker(name)); !errors.Is(err, os.ErrNotExist) {
+		return pool.RenderedFile{}, errors.New("Credential deployment requires reconciliation before deployment")
+	}
 	if s.secretRequest != nil {
 		d, _, err := s.credentialDocument(ctx, name)
 		if err != nil {
 			return pool.RenderedFile{}, err
+		}
+		app, _ := cfg.FindApp(name)
+		if d.Active != nil && !app.ManagedCredentials {
+			return pool.RenderedFile{}, errors.New("Managed credentials require compatibility marker repair")
 		}
 		cfg, err = withCredentialVersion(cfg, name, d.Active)
 		if err != nil {
@@ -149,6 +158,30 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	if err = pool.WriteRendered(temp, []pool.RenderedFile{file}); err != nil {
 		return "", errors.New("Cannot render credential deployment")
 	}
+	marker := s.store.CredentialDeploymentMarker(app.Name)
+	guard, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", errors.New("Cannot start credential deployment; check for an unfinished deployment")
+	}
+	if err := guard.Close(); err != nil {
+		return "", err
+	}
+	dir, err := os.Open(filepath.Dir(marker))
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return "", err
+	}
+	clearGuard := func() error {
+		if err := os.Remove(marker); err != nil {
+			return err
+		}
+		return dir.Sync()
+	}
+	checkpoint := d
+	pointerAttempted := false
 	out, deployErr := s.nomad(ctx, "job", "run", "-detach", temp+"/"+file.Path)
 	if deployErr == nil {
 		eval, e := submittedEvaluationID(out)
@@ -160,6 +193,7 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	if deployErr == nil {
 		d.Previous = d.Active
 		d.Active = version
+		pointerAttempted = true
 		deployErr = s.writeCredentialRecord(ctx, draftPath(app.Name), index, d)
 	}
 	if deployErr != nil {
@@ -169,22 +203,47 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		if len(previousJob) > 0 {
 			var registered struct{ EvalID string }
 			e := s.secretRequest(recovery, "POST", "/v1/jobs", map[string]any{"Job": previousJob}, &registered)
-			if e == nil {
-				_, e = s.verifyJobDeployment(recovery, app.Name, "", "")
+			if e == nil && registered.EvalID != "" {
+				_, e = s.verifyJobDeployment(recovery, app.Name, "", registered.EvalID)
+			} else if e == nil {
+				e = errors.New("missing restore evaluation")
 			}
 			if e != nil {
 				return "", errors.New("Credential deployment failed; automatic job restoration could not be verified. Operator attention required")
 			}
-			return "", errors.New("Credential deployment failed; previous job restored and health verified. Saved draft remains pending")
-		}
-		_, e := s.nomad(recovery, "job", "stop", "-purge", app.Name)
-		if e != nil {
+		} else if _, e := s.nomad(recovery, "job", "stop", "-purge", app.Name); e != nil {
 			return "", errors.New("Initial credential deployment failed and cleanup could not be verified. Operator attention required")
 		}
-		return "", errors.New("Initial credential deployment failed; unsuccessful job removed. Saved draft remains pending")
+		if pointerAttempted {
+			// Even if the first read still shows the checkpoint, advance its CAS
+			// index to fence a delayed candidate write before lifting the guard.
+			current, idx, e := s.credentialDocument(recovery, app.Name)
+			if e == nil && current.Revision == checkpoint.Revision && (reflect.DeepEqual(current.Active, checkpoint.Active) || reflect.DeepEqual(current.Active, version)) {
+				current.Active, current.Previous = checkpoint.Active, checkpoint.Previous
+				e = s.writeCredentialRecord(recovery, draftPath(app.Name), idx, current)
+				if e == nil {
+					current, _, e = s.credentialDocument(recovery, app.Name)
+					if e == nil && (!reflect.DeepEqual(current.Active, checkpoint.Active) || !reflect.DeepEqual(current.Previous, checkpoint.Previous)) {
+						e = errors.New("credential pointer mismatch")
+					}
+				}
+			} else {
+				e = errors.New("credential record changed")
+			}
+			if e != nil {
+				return "", errors.New("Credential reference recovery unverified; ordinary deployment blocked pending operator reconciliation")
+			}
+		}
+		if err := clearGuard(); err != nil {
+			return "", err
+		}
+		return "", errors.New("Credential deployment failed; previous workload state restored. Saved draft remains pending")
 	}
 	if err := s.store.MarkAppManagedCredentials(app.Name); err != nil {
 		return "", errors.New("Credentials applied and workload healthy, but compatibility marker could not be saved; operator attention required")
+	}
+	if err := clearGuard(); err != nil {
+		return "", err
 	}
 	_, state, err = s.store.Load()
 	if err != nil {

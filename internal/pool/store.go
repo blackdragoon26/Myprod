@@ -797,3 +797,8 @@ func (s Store) MarkAppManagedCredentials(name string) error {
 	}
 	return os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o600)
 }
+
+// CredentialDeploymentMarker identifies an unfinished credential deployment in the operator store.
+func (s Store) CredentialDeploymentMarker(app string) string {
+	return filepath.Join(s.dir, ".credential-deploy-"+app)
+}

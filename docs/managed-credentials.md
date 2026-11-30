@@ -40,6 +40,14 @@ legacy secrets-file, and CI workflows remain unchanged.
    the agent instead automatically restores the entire checkpointed job and
    verifies its health; if recovery fails it reports operator attention needed.
 
+An interrupted deployment can leave an app-specific guard file in the agent
+store named `.credential-deploy-<app>`. Ordinary deployment stays blocked
+across agent restarts. Before clearing the guard, checkpoint the store and
+verify the live job’s task credential version, healthy allocation, encrypted
+record’s active reference, and local managed-credentials setting agree. If
+they disagree, reconcile them first. A failed first deployment can instead
+have no job and no active version. Keep secret values out of diagnostics.
+
 Registry credentials are saved once and reusable until expired or revoked.
 Rotating a saved connection leaves running apps unchanged. Apply credentials
 on each consuming app before revoking the old token at GitHub. A connection

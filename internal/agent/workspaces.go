@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -42,6 +43,7 @@ type computeRun struct {
 	CheckedAt      *time.Time `json:"checkedAt,omitempty"`
 	BlockedSince   *time.Time `json:"blockedSince,omitempty"`
 	Blocker        string     `json:"blocker,omitempty"`
+	StopRequested  bool       `json:"stopRequested,omitempty"`
 	LogsIncomplete bool       `json:"logsIncomplete,omitempty"`
 
 	ID         string `json:"id"`
@@ -459,10 +461,11 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		item.Runs = append(item.Runs, computeRun{CheckedAt: &now, ID: req.ID, Job: "compute-" + computeID(), Phase: "queued", Script: req.Command})
 	} else if r.Method == "POST" && action == "pause" {
 		if run := currentRun(item); run != nil {
+			run.StopRequested = true
 			run.Reason = "Pause requested"
 			if run.Phase == "queued" {
 				run.Phase = "paused"
-			} else {
+			} else if run.Phase != "dispatching" {
 				run.Phase = "stopping"
 			}
 		}
@@ -517,20 +520,21 @@ func (s *server) computeTick(ctx context.Context) error {
 		}
 	}
 	admissions := map[string]error{}
+	var failures []error
 	for _, snapshot := range all {
 		if err := s.tickWorkspace(ctx, snapshot.ID, used, admissions); err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("workspace %s: %w", snapshot.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 func (s *server) tickWorkspace(parent context.Context, id string, used map[string]bool, admissions map[string]error) error {
 	m := s.compute
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
+	m.mu.Lock()
 	item, err := m.read(id)
+	m.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -560,7 +564,38 @@ func (s *server) tickWorkspace(parent context.Context, id string, used map[strin
 		}
 	}
 	observed := currentRun(w)
-	finished, advanceErr := s.advanceWorkspace(ctx, w)
+	// Claim the exact ledger snapshot before the first external submission.
+	claimFailed := false
+	claim := func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if err := m.checkSnapshot(id, before); err != nil {
+			return err
+		}
+		claimFailed = true
+		if err := m.save(*w); err != nil {
+			return err
+		}
+		saved, err := m.read(id)
+		if err != nil {
+			return err
+		}
+		before, err = json.Marshal(saved)
+		claimFailed = err != nil
+		return err
+	}
+	finished, advanceErr := s.advanceWorkspace(ctx, w, claim)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkSnapshot(id, before); err != nil {
+		if errors.Is(err, errWorkspaceChanged) {
+			return nil
+		}
+		return err
+	}
+	if advanceErr != nil && claimFailed {
+		return advanceErr
+	}
 	if advanceErr != nil {
 		w.Message = advanceErr.Error()
 	} else {
@@ -589,6 +624,24 @@ func (s *server) tickWorkspace(parent context.Context, id string, used map[strin
 	}
 	return nil
 }
+
+var errWorkspaceChanged = errors.New("workspace changed during observation")
+
+func (m *workspaceManager) checkSnapshot(id string, expected []byte) error {
+	current, err := m.read(id)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(expected, raw) {
+		return errWorkspaceChanged
+	}
+	return nil
+}
+
 func (s *server) computeEligible(name string) bool {
 	cfg, state, err := s.store.Load()
 	if err != nil {
@@ -598,7 +651,7 @@ func (s *server) computeEligible(name string) bool {
 	st, known := state.Nodes[name]
 	return ok && known && n.Role == "worker" && name != "oracle-main" && st.Joined && !st.Frozen && !st.Draining && st.ReservedFor == ""
 }
-func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, error) {
+func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func() error) (bool, error) {
 	if w.Slot == nil {
 		return w.Phase == "releasing", nil
 	}
@@ -609,7 +662,10 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 				run.Phase = "paused"
 				return false, nil
 			}
-			run.Phase = "stopping"
+			run.StopRequested = true
+			if run.Phase != "dispatching" {
+				run.Phase = "stopping"
+			}
 		} else {
 			if w.Cleanup == nil {
 				w.Cleanup = &computeRun{ID: "release", Job: "scrub-" + computeID(), Phase: "queued"}
@@ -627,7 +683,7 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 	if run == nil {
 		return false, nil
 	}
-	if !slices.Contains(s.compute.config.Slots, *w.Slot) {
+	if (run.Phase == "queued" || run.Phase == "submitting") && !slices.Contains(s.compute.config.Slots, *w.Slot) {
 		return false, errors.New("slot enrollment changed; restore the recorded slot before scheduling")
 	}
 	switch run.Phase {
@@ -647,7 +703,7 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 			return false, err
 		}
 		run.Phase = "dispatching"
-		if err := s.compute.save(*w); err != nil {
+		if err := claim(); err != nil {
 			return false, err
 		}
 		if err := s.compute.request(ctx, "POST", "/v1/jobs"+workspaceQuery, workspaceJob(run.Job, w.ID, *w.Slot, s.compute.config.Image, run.Script, run == w.Cleanup), nil); err != nil {
@@ -659,9 +715,6 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 		var existing struct{ ID string }
 		err := s.compute.request(ctx, "GET", jobPath(run.Job)+workspaceQuery, nil, &existing)
 		if errors.Is(err, errNomadMissing) {
-			if run == w.Cleanup {
-				run.Phase = "failed"
-			}
 			return false, errors.New("submission unconfirmed; retain this run ID and inspect workspace evidence before any retry")
 		}
 		if err != nil {
@@ -670,6 +723,9 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 		run.Phase = "submitted"
 		run.Script = ""
 	case "submitted", "running", "stopping":
+		if run.StopRequested {
+			run.Phase = "stopping"
+		}
 		if run != w.Cleanup && run.Phase != "stopping" {
 			err := s.checkComputeCapacity(ctx, *w.Slot, true)
 			if errors.Is(err, errWorkerOffline) {

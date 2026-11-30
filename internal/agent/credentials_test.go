@@ -214,6 +214,9 @@ func TestCredentialApplyCheckpointsAndRollback(t *testing.T) {
 					}
 					return "Evaluation ID: candidate", nil
 				case "job status":
+					if fail {
+						return `[{"Allocations":[{"EvalID":"restore","JobID":"credential-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
+					}
 					return `[{"Allocations":[{"EvalID":"candidate","JobID":"credential-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
 				}
 				return "", errors.New("unexpected command")
@@ -342,5 +345,60 @@ func TestManagedAppFailsClosedWithoutActiveReferences(t *testing.T) {
 	app, _ = cfg.FindApp(app.Name)
 	if !app.ManagedCredentials {
 		t.Fatal("old dashboard edit erased marker")
+	}
+}
+
+func TestLostActivationReplyRecoversOrBlocksRender(t *testing.T) {
+	for _, failCorrection := range []bool{false, true} {
+		t.Run(strconv.FormatBool(failCorrection), func(t *testing.T) {
+			s, f := credentialTestServer(t)
+			cfg, _, _ := s.store.Load()
+			w := credentialCall(s, "PUT", `{"values":{"API_KEY":"fixture"}}`, "", "operator")
+			if w.Code != 200 {
+				t.Fatal(w.Body.String())
+			}
+			attempts := 0
+			s.secretRequest = func(ctx context.Context, method, path string, body, out any) error {
+				if method == "PUT" && strings.HasPrefix(path, "/v1/var/"+draftPath("credential-api")+"?") {
+					attempts++
+					if attempts == 2 && failCorrection {
+						return errors.New("store unavailable")
+					}
+					if err := f.request(ctx, method, path, body, out); err != nil {
+						return err
+					}
+					if attempts == 1 {
+						return errors.New("response lost after commit")
+					}
+					return nil
+				}
+				return f.request(ctx, method, path, body, out)
+			}
+			s.runNomad = func(_ context.Context, args ...string) (string, error) {
+				switch strings.Join(args[:2], " ") {
+				case "node status":
+					return `[{"Name":"oracle-main","Version":"2.0.4","Status":"ready","SchedulingEligibility":"eligible"}]`, nil
+				case "job run":
+					return "Evaluation ID: candidate", nil
+				case "job status":
+					return `[{"Allocations":[{"EvalID":"candidate","JobID":"credential-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
+				case "job stop":
+					return "", nil
+				}
+				return "", errors.New("unexpected command")
+			}
+			w = credentialCall(s, "POST", "", "apply", "operator")
+			if w.Code != 500 || attempts != 2 {
+				t.Fatalf("response %s, writes %d", w.Body.String(), attempts)
+			}
+			_, err := s.renderAppJob(context.Background(), cfg, "credential-api")
+			if (err != nil) != failCorrection {
+				t.Fatalf("render: %v", err)
+			}
+			d, _, err := s.credentialDocument(context.Background(), "credential-api")
+			if err != nil || (d.Active != nil) != failCorrection {
+				t.Fatal("wrong recovered active reference")
+			}
+		})
 	}
 }

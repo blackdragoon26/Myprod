@@ -270,10 +270,10 @@ operator for a controlled agent rollout rather than substituting a broader
 credential.
 
 For a private GHCR package, the GitHub workflow's login only authorizes the
-build runner. It does not authorize the Oracle worker. Prefer making the
-runtime image public. Otherwise, an operator must separately install a
-read-only pull credential on every eligible target node; it never belongs in
-the app record or deploy request.
+build runner. For runtime pulls, select a saved GHCR connection in the app’s
+**Secrets & registry** panel and apply it. On legacy agents without managed
+connections, an operator must install a read-only pull credential on every
+eligible target node. See [managed credentials](managed-credentials.md).
 
 ## What Myprod Does With The Request
 

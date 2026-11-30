@@ -388,3 +388,68 @@ func TestFailureRetainsOutputAndExitEvidence(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestPauseDuringUnconfirmedDispatch(t *testing.T) {
+	s, f := computeTestServer(t)
+	ws := computeCall(t, s, "POST", "", "operator", `{"name":"build"}`, 201)
+	path := "/" + ws.Workspace.ID
+	computeCall(t, s, "POST", path+"/runs", ws.Token, `{"id":"test","command":"make"}`, 202)
+	computeTicks(t, s, 1)
+	entered, resume := make(chan struct{}), make(chan struct{})
+	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
+		if method == "POST" {
+			close(entered)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return errors.New("lost submission reply")
+		}
+		return f.request(ctx, method, path, body, out)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.computeTick(context.Background()) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("scheduler did not submit")
+	}
+	paused := computeCall(t, s, "POST", path+"/pause", ws.Token, "", 202)
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if paused.Workspace.Runs[0].Phase != "dispatching" {
+		t.Fatal(paused)
+	}
+	computeTicks(t, s, 1)
+	record := computeCall(t, s, "GET", path, ws.Token, "", 200).Workspace
+	if !record.Runs[0].StopRequested || record.Runs[0].Phase != "dispatching" {
+		t.Fatal(record)
+	}
+	f.jobs[record.Runs[0].Job] = "running"
+	s.compute.config.Slots = nil
+	computeTicks(t, s, 3)
+	final := computeCall(t, s, "GET", path, ws.Token, "", 200).Workspace.Runs[0]
+	if final.Phase != "paused" || final.Exit == nil || !strings.Contains(final.Output, "output") {
+		t.Fatal(final)
+	}
+}
+
+func TestArchiveFailureDoesNotBlockOtherWorkspaces(t *testing.T) {
+	s, _ := computeTestServer(t)
+	first := computeCall(t, s, "POST", "", "operator", `{"name":"first"}`, 201)
+	computeCall(t, s, "DELETE", "/"+first.Workspace.ID, first.Token, "", 202)
+	second := computeCall(t, s, "POST", "", "operator", `{"name":"second"}`, 201)
+	if err := os.WriteFile(s.compute.dir+"/.released", []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.computeTick(context.Background()); err == nil {
+		t.Fatal("expected archive error")
+	}
+	w, err := s.compute.read(second.Workspace.ID)
+	if err != nil || w.Slot == nil {
+		t.Fatal("later reservation was not processed", err)
+	}
+}

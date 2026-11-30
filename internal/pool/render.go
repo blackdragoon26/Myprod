@@ -1053,7 +1053,7 @@ func renderNomadJob(app App) string {
 			for _, key := range c.Keys {
 				additions += fmt.Sprintf("        %s = \"$${secret.myprod.env_%s}\"\n", key, key)
 			}
-			environment = strings.Replace(environment, "      }", additions+"      }", 1)
+			environment = strings.TrimSuffix(environment, "      }\n") + additions + "      }\n"
 		}
 		if c.RegistryHost != "" {
 			managedAuth = fmt.Sprintf(`

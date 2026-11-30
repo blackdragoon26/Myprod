@@ -225,10 +225,7 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 		}
 		return nil
 	}
-	if r.Phase == "stopping" {
-		r.Phase = "paused"
-		return nil
-	}
+	stopping := r.Phase == "stopping"
 	r.Phase = "failed"
 	if last != nil {
 		s.captureComputeLogs(ctx, r, last.ID)
@@ -252,6 +249,9 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 		if last.ClientStatus == "complete" && r.Exit != nil && *r.Exit == 0 {
 			r.Phase = "done"
 		}
+	}
+	if stopping {
+		r.Phase = "paused"
 	}
 	if r.Phase == "failed" && r.Reason == "" {
 		r.Reason = "Nomad ended the job without a confirmed successful exit; inspect saved files"

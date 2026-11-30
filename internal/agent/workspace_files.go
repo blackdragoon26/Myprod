@@ -60,8 +60,24 @@ func (s *server) workspaceFile(w http.ResponseWriter, r *http.Request, id, token
 	operation := "get"
 	if r.Method == "PUT" {
 		operation = "put"
+		deadline := time.Now().Add(2 * time.Minute)
+		controller := http.NewResponseController(w)
+		if err := controller.SetReadDeadline(deadline); err != nil {
+			computeError(w, 503, "cannot enforce upload deadline")
+			return
+		}
+		defer controller.SetReadDeadline(time.Time{})
 		data, err = io.ReadAll(http.MaxBytesReader(w, r.Body, computeFileLimit))
 		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				computeError(w, 408, "upload timed out")
+				return
+			}
+			var tooLarge *http.MaxBytesError
+			if !errors.As(err, &tooLarge) {
+				computeError(w, 400, "upload interrupted")
+				return
+			}
 			computeError(w, 413, "file exceeds 4 MiB")
 			return
 		}
@@ -81,7 +97,25 @@ func (s *server) workspaceFile(w http.ResponseWriter, r *http.Request, id, token
 	cmd.Stdin = bytes.NewReader(data)
 	var out boundedFileOutput
 	cmd.Stdout = &out
-	if err = cmd.Run(); err != nil {
+	s.compute.mu.Lock()
+	latest, err := s.compute.read(id)
+	active := currentRun(&latest)
+	if scoped && (err != nil || latest.Phase == "releasing" || subtle.ConstantTimeCompare([]byte(latest.Digest), []byte(computeDigest(token))) != 1) {
+		s.compute.mu.Unlock()
+		computeError(w, 401, "unauthorized")
+		return
+	}
+	if err != nil || latest.Phase == "releasing" || active == nil || active.Phase != "running" || active.Job != run.Job || active.Allocation != run.Allocation {
+		s.compute.mu.Unlock()
+		computeError(w, 409, "workspace run changed during transfer")
+		return
+	}
+	err = cmd.Start()
+	s.compute.mu.Unlock()
+	if err == nil {
+		err = cmd.Wait()
+	}
+	if err != nil {
 		computeError(w, 409, "transfer failed; check the run, path, file size and slot space")
 		return
 	}
