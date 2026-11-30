@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/base64"
 	"strings"
+	"time"
 )
 
 const workspaceNamespace = "myprod-compute"
@@ -13,7 +14,7 @@ type fields = map[string]any
 // workspaceJob accepts only an enrolled slot and the command data. Both job
 // types run in the compute namespace, with no application or operator secrets.
 func workspaceJob(id, workspaceID string, slot computeSlot, image, script string, scrub bool) fields {
-	args := []string{"run", slot.Volume, workspaceID, base64.StdEncoding.EncodeToString([]byte(script))}
+	args := []string{"run", slot.Volume, workspaceID, base64.StdEncoding.EncodeToString([]byte(script)), id}
 	caps := []string{"chown", "sys_chroot", "setuid", "setgid"}
 	if scrub {
 		args = []string{"scrub", slot.Volume, workspaceID}
@@ -50,17 +51,20 @@ func workspaceJob(id, workspaceID string, slot computeSlot, image, script string
 		"ReschedulePolicy": fields{"Attempts": 0, "Unlimited": false},
 		"Volumes":          fields{"data": fields{"Name": "data", "Type": "host", "Source": slot.Volume}},
 	}
+	if slot.Architecture == "amd64" {
+		group["Disconnect"] = fields{"LostAfter": int64(24 * time.Hour), "Replace": false, "Reconcile": "keep_original"}
+	}
 	job := fields{
 		"ID":          id,
 		"Name":        id,
 		"Namespace":   workspaceNamespace,
 		"Type":        "batch",
 		"Priority":    1,
-		"Datacenters": []string{"pool"},
+		"Datacenters": []string{slot.datacenter()},
 		"Constraints": []fields{
 			{"LTarget": "${node.unique.name}", "Operand": "=", "RTarget": slot.Node},
 			{"LTarget": "${attr.kernel.name}", "Operand": "=", "RTarget": "linux"},
-			{"LTarget": "${attr.cpu.arch}", "Operand": "=", "RTarget": "arm64"},
+			{"LTarget": "${attr.cpu.arch}", "Operand": "=", "RTarget": computeArch(slot.Architecture)},
 		},
 		"TaskGroups": []fields{group},
 	}

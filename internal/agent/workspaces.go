@@ -25,16 +25,25 @@ import (
 )
 
 type computeSlot struct {
-	Node     string `json:"node"`
-	Volume   string `json:"volume"`
-	CPU      int    `json:"cpuMHz"`
-	MemoryMB int    `json:"memoryMB"`
+	HostCPUReserveMHz   int    `json:"hostCPUReserveMHz,omitempty"`
+	HostMemoryReserveMB int    `json:"hostMemoryReserveMB,omitempty"`
+	Architecture        string `json:"architecture,omitempty"`
+	Node                string `json:"node"`
+	Volume              string `json:"volume"`
+	CPU                 int    `json:"cpuMHz"`
+	MemoryMB            int    `json:"memoryMB"`
 }
 type computeConfig struct {
-	Image string        `json:"image"`
-	Slots []computeSlot `json:"slots"`
+	AgentKeys map[string]string `json:"agentKeys,omitempty"`
+	Image     string            `json:"image"`
+	Slots     []computeSlot     `json:"slots"`
 }
 type computeRun struct {
+	CheckedAt      *time.Time `json:"checkedAt,omitempty"`
+	BlockedSince   *time.Time `json:"blockedSince,omitempty"`
+	Blocker        string     `json:"blocker,omitempty"`
+	LogsIncomplete bool       `json:"logsIncomplete,omitempty"`
+
 	ID         string `json:"id"`
 	Phase      string `json:"phase"`
 	Reason     string `json:"reason,omitempty"`
@@ -45,16 +54,19 @@ type computeRun struct {
 	Output     string `json:"output,omitempty"`
 }
 type workspace struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Digest   string            `json:"digest,omitempty"`
-	Created  time.Time         `json:"created"`
-	Slot     *computeSlot      `json:"slot,omitempty"`
-	Phase    string            `json:"phase"`
-	Receipts map[string]string `json:"receipts,omitempty"`
-	Runs     []computeRun      `json:"runs,omitempty"`
-	Cleanup  *computeRun       `json:"cleanup,omitempty"`
-	Message  string            `json:"message,omitempty"`
+	Architecture string            `json:"architecture,omitempty"`
+	Requester    string            `json:"requester,omitempty"`
+	Events       []computeEvent    `json:"events,omitempty"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Digest       string            `json:"digest,omitempty"`
+	Created      time.Time         `json:"created"`
+	Slot         *computeSlot      `json:"slot,omitempty"`
+	Phase        string            `json:"phase"`
+	Receipts     map[string]string `json:"receipts,omitempty"`
+	Runs         []computeRun      `json:"runs,omitempty"`
+	Cleanup      *computeRun       `json:"cleanup,omitempty"`
+	Message      string            `json:"message,omitempty"`
 }
 type workspaceManager struct {
 	writer    net.Listener
@@ -80,9 +92,20 @@ func loadCompute(path, storeDir string) (*workspaceManager, error) {
 	if !computeImage.MatchString(c.Image) || len(c.Slots) == 0 || len(c.Slots) > 16 {
 		return nil, errors.New("configure a pinned compute image and 1 to 16 slots")
 	}
+	for name, digest := range c.AgentKeys {
+		raw, err := hex.DecodeString(digest)
+		if !computeName.MatchString(name) || err != nil || len(raw) != 32 || digest != strings.ToLower(digest) {
+			return nil, errors.New("invalid compute requester digest")
+		}
+		for other, otherDigest := range c.AgentKeys {
+			if other != name && otherDigest == digest {
+				return nil, errors.New("duplicate compute requester digest")
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, slot := range c.Slots {
-		if !computeName.MatchString(slot.Node) || slot.Node == "oracle-main" || !computeName.MatchString(slot.Volume) || !strings.HasPrefix(slot.Volume, "compute-") || seen[slot.Volume] || slot.CPU < 100 || slot.CPU > 4000 || slot.MemoryMB < 128 || slot.MemoryMB > 4096 {
+		if slot.HostCPUReserveMHz < 0 || slot.HostCPUReserveMHz > 1_000_000 || slot.HostMemoryReserveMB < 0 || slot.HostMemoryReserveMB > 1_000_000 || (computeArch(slot.Architecture) != "arm64" && slot.Architecture != "amd64") || !computeName.MatchString(slot.Node) || slot.Node == "oracle-main" || !computeName.MatchString(slot.Volume) || !strings.HasPrefix(slot.Volume, "compute-") || seen[slot.Volume] || slot.CPU < 100 || slot.CPU > 4000 || slot.MemoryMB < 128 || slot.MemoryMB > 4096 {
 			return nil, errors.New("invalid or duplicate compute slot")
 		}
 		seen[slot.Volume] = true
@@ -168,12 +191,20 @@ func (m *workspaceManager) read(id string) (workspace, error) {
 	return w, nil
 }
 func (m *workspaceManager) save(w workspace) error {
+	old, err := m.read(w.ID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	w.changes(old)
+	return m.writeRecord(w.ID+".json", w)
+}
+func (m *workspaceManager) writeRecord(name string, value any) error {
 	f, err := os.CreateTemp(m.dir, ".state-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(w)
+	err = json.NewEncoder(f).Encode(value)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -184,7 +215,7 @@ func (m *workspaceManager) save(w workspace) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), filepath.Join(m.dir, w.ID+".json")); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(m.dir, name)); err != nil {
 		return err
 	}
 	return m.syncDir()
@@ -228,10 +259,16 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/__poolctl/api/workspaces"), "/"), "/")
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	scoped := isWorkspaceToken(token)
-	if !scoped && !s.authorized(w, r) {
+	requester := m.config.requester(token)
+	if requester != "" && (r.Method != "POST" || len(parts) != 1 || parts[0] != "") {
+		computeError(w, 403, "request credential only permits workspace acquisition")
 		return
 	}
-	if scoped && (len(parts) > 2 || !computeName.MatchString(parts[0])) {
+	if !scoped && requester == "" && !s.authorized(w, r) {
+		return
+	}
+	runLookup := len(parts) == 3 && parts[1] == "runs" && computeName.MatchString(parts[2]) && r.Method == "GET"
+	if scoped && ((!runLookup && len(parts) > 2) || !computeName.MatchString(parts[0])) {
 		computeError(w, 401, "unauthorized")
 		return
 	}
@@ -246,6 +283,10 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var workers []computeWorker
+	if len(parts) == 1 && parts[0] == "" && r.Method == "GET" {
+		workers = s.computeWorkers(r.Context())
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if parts[0] == "" && len(parts) == 1 {
@@ -266,17 +307,42 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 				}
 				list = append(list, view)
 			}
-			computeReply(w, 200, fields{"ok": true, "workspaces": list})
+			history, err := m.history()
+			if err != nil {
+				computeError(w, 503, "workspace history unavailable")
+				return
+			}
+			computeReply(w, 200, fields{"ok": true, "workspaces": list, "released": history, "slots": m.config.Slots, "workers": workers})
 		case "POST":
 			var req struct {
 				Name         string
 				Architecture string
 			}
-			if decodeCompute(r.Body, &req) != nil || !computeName.MatchString(req.Name) || (req.Architecture != "" && req.Architecture != "arm64") {
-				computeError(w, 400, "use a short lowercase workspace name and arm64")
+			if decodeCompute(r.Body, &req) != nil || !computeName.MatchString(req.Name) || (computeArch(req.Architecture) != "arm64" && req.Architecture != "amd64") {
+				computeError(w, 400, "use a short lowercase workspace name and arm64 or amd64")
+				return
+			}
+			supported := false
+			for _, slot := range m.config.Slots {
+				if computeArch(slot.Architecture) == computeArch(req.Architecture) {
+					supported = true
+					break
+				}
+			}
+			if !supported {
+				computeError(w, 409, "no worker enrolled for requested architecture")
 				return
 			}
 			for _, item := range all {
+				if requester != "" && item.Requester == requester {
+					key := issuedWorkspaceKey(token, item.ID)
+					if item.Name == req.Name && computeArch(item.Architecture) == computeArch(req.Architecture) && item.Digest == computeDigest(key) && item.Phase != "releasing" {
+						computeReply(w, 200, fields{"ok": true, "workspace": publicWorkspace(item), "token": key})
+						return
+					}
+					computeError(w, 409, "requester already holds a workspace or cleanup is pending")
+					return
+				}
 				if item.Name == req.Name {
 					computeError(w, 409, "workspace name already exists")
 					return
@@ -286,13 +352,17 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 				computeError(w, 409, "workspace queue is full")
 				return
 			}
-			token := "ws1_" + computeID() + computeID()
-			item := workspace{ID: computeID(), Name: req.Name, Created: time.Now().UTC(), Digest: computeDigest(token), Phase: "waiting"}
+			id := computeID()
+			key := "ws1_" + computeID() + computeID()
+			if requester != "" {
+				key = issuedWorkspaceKey(token, id)
+			}
+			item := workspace{ID: id, Architecture: computeArch(req.Architecture), Requester: requester, Name: req.Name, Created: time.Now().UTC(), Digest: computeDigest(key), Phase: "waiting"}
 			if err = m.save(item); err != nil {
 				computeError(w, 503, "could not persist workspace")
 				return
 			}
-			computeReply(w, 201, fields{"ok": true, "workspace": publicWorkspace(item), "token": token})
+			computeReply(w, 201, fields{"ok": true, "workspace": publicWorkspace(item), "token": key})
 		default:
 			computeError(w, 405, "method not allowed")
 		}
@@ -310,6 +380,21 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		computeError(w, 401, "unauthorized")
 		return
 	}
+	if runLookup && item != nil {
+		for _, run := range item.Runs {
+			if run.ID == parts[2] {
+				run.Script = ""
+				computeReply(w, 200, fields{"ok": true, "workspaceId": item.ID, "run": run, "report": run.report(time.Now())})
+				return
+			}
+		}
+		if _, known := item.Receipts[parts[2]]; known {
+			computeError(w, 410, "run detail expired; command receipt retained, inspect workspace files")
+			return
+		}
+		computeError(w, 404, "unknown run id")
+		return
+	}
 	if item == nil || len(parts) > 2 {
 		computeError(w, 404, "unknown workspace")
 		return
@@ -319,7 +404,7 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		action = parts[1]
 	}
 	if action == "" && r.Method == "GET" {
-		computeReply(w, 200, fields{"ok": true, "workspace": publicWorkspace(*item)})
+		computeReply(w, 200, fields{"ok": true, "workspace": publicWorkspace(*item), "report": item.report(time.Now())})
 		return
 	}
 	if action == "" && r.Method == "DELETE" {
@@ -370,9 +455,11 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		if len(item.Runs) >= 16 {
 			item.Runs = item.Runs[1:]
 		}
-		item.Runs = append(item.Runs, computeRun{ID: req.ID, Job: "compute-" + computeID(), Phase: "queued", Script: req.Command})
+		now := time.Now().UTC()
+		item.Runs = append(item.Runs, computeRun{CheckedAt: &now, ID: req.ID, Job: "compute-" + computeID(), Phase: "queued", Script: req.Command})
 	} else if r.Method == "POST" && action == "pause" {
 		if run := currentRun(item); run != nil {
+			run.Reason = "Pause requested"
 			if run.Phase == "queued" {
 				run.Phase = "paused"
 			} else {
@@ -451,9 +538,9 @@ func (s *server) tickWorkspace(parent context.Context, id string, used map[strin
 	before, _ := json.Marshal(w)
 	waiting := ""
 	if w.Slot == nil && w.Phase != "releasing" {
-		waiting = "waiting for a free enrolled ARM64 slot"
+		waiting = "waiting for a free enrolled " + computeArch(w.Architecture) + " slot"
 		for _, slot := range m.config.Slots {
-			if used[slot.Volume] || !s.computeEligible(slot.Node) {
+			if computeArch(slot.Architecture) != computeArch(w.Architecture) || used[slot.Volume] || !s.computeEligible(slot.Node) {
 				continue
 			}
 			admission, checked := admissions[slot.Volume]
@@ -472,13 +559,20 @@ func (s *server) tickWorkspace(parent context.Context, id string, used map[strin
 			break
 		}
 	}
+	observed := currentRun(w)
 	finished, advanceErr := s.advanceWorkspace(ctx, w)
 	if advanceErr != nil {
 		w.Message = advanceErr.Error()
 	} else {
 		w.Message = waiting
 	}
+	if observed != nil {
+		observed.checked(time.Now().UTC(), w.Message)
+	}
 	if finished {
+		if err = m.archive(*w); err != nil {
+			return err
+		}
 		if err = os.Remove(filepath.Join(m.dir, w.ID+".json")); err == nil {
 			err = m.syncDir()
 		}
@@ -568,7 +662,7 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 			if run == w.Cleanup {
 				run.Phase = "failed"
 			}
-			return false, errors.New("submission unconfirmed; pause and retry with a fresh run id")
+			return false, errors.New("submission unconfirmed; retain this run ID and inspect workspace evidence before any retry")
 		}
 		if err != nil {
 			return false, err
@@ -578,7 +672,10 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace) (bool, erro
 	case "submitted", "running", "stopping":
 		if run != w.Cleanup && run.Phase != "stopping" {
 			err := s.checkComputeCapacity(ctx, *w.Slot, true)
-			if !s.computeEligible(w.Slot.Node) || errors.Is(err, errComputeHeadroom) || errors.Is(err, errWorkerPressure) {
+			if errors.Is(err, errWorkerOffline) {
+				return false, err
+			}
+			if !s.computeEligible(w.Slot.Node) || errors.Is(err, errComputeIneligible) || errors.Is(err, errComputeHeadroom) || errors.Is(err, errWorkerPressure) {
 				run.Phase = "stopping"
 				run.Reason = "paused to protect worker capacity or placement"
 			}

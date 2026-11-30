@@ -25,6 +25,7 @@ case "$1" in
     if test -f .lease; then test "$(cat .lease)" = "$3"; fi
     if test -d data; then find data -xdev -depth -delete; fi
     test ! -e data
+    if test -d .executed; then find .executed -xdev -depth -delete; fi
     touch ".retired/$3"
     rm -f .lease
     ;;
@@ -36,6 +37,9 @@ case "$1" in
         (set -C; printf '%s\n' "$3" > .lease)
     fi
     test "$(cat .lease)" = "$3"
+    mkdir -p .executed
+    mkdir ".executed/${5:-${NOMAD_JOB_ID:?missing job id}}"
+    sync -f .executed
     mkdir -p data
     chown 65534:65534 data
     cd /

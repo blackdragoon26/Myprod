@@ -16,9 +16,12 @@ func TestWorkspaceNomadRegistration(t *testing.T) {
 		t.Skip("requires the disposable local Nomad server")
 	}
 	const container = "myprod-workspace-contract-test"
-	for _, scrub := range []bool{false, true} {
+	for _, scenario := range []struct {
+		arch  string
+		scrub bool
+	}{{"arm64", false}, {"arm64", true}, {"amd64", false}, {"amd64", true}} {
 		id := "contract-" + computeID()
-		raw, err := json.Marshal(workspaceJob(id, "contract", computeSlot{Node: "fixture", Volume: "compute-fixture", CPU: 250, MemoryMB: 256}, "fixture@sha256:"+strings.Repeat("a", 64), "echo hello", scrub))
+		raw, err := json.Marshal(workspaceJob(id, "contract", computeSlot{Architecture: scenario.arch, Node: "fixture", Volume: "compute-fixture", CPU: 250, MemoryMB: 256}, "fixture@sha256:"+strings.Repeat("a", 64), "echo hello", scenario.scrub))
 		if err != nil {
 			t.Fatal(err)
 		}

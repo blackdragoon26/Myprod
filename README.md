@@ -238,4 +238,4 @@ behavior. See [the managed credentials guide](docs/managed-credentials.md).
 
 ## Agent compute workspaces
 
-Operators can enroll bounded ARM64 worker capacity for private, detached compute. A workspace keeps its files between runs and releases its storage after explicit cleanup. See [workspace operations and enrollment](docs/compute-workspaces.md).
+Operators can enroll bounded ARM64 and compute-only AMD64 worker capacity for private, detached compute. A workspace keeps its files between runs and releases its storage after explicit cleanup. See [workspace operations and enrollment](docs/compute-workspaces.md).

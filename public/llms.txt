@@ -1,4 +1,5 @@
 # Myprod Control
+Agent compute instructions: https://control.sankalpjha.dev/compute-agent.txt
 
 Canonical dashboard: https://control.sankalpjha.dev/
 Fallback dashboard: https://myprod-control.vercel.app/

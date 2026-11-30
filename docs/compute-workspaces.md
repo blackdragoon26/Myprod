@@ -1,6 +1,6 @@
 # Agent compute workspaces
 
-A workspace leases a private worker-local filesystem until the operator or its scoped agent releases it. Each command runs as a separate ARM64 Nomad batch job. Closing the client leaves the job running. After exit, Nomad frees its CPU and memory. A later command uses the same files. Pause stops the current command. Resume means submitting a new command against the retained files. Program checkpoints belong in that directory.
+A workspace leases a private worker-local filesystem until the operator or its scoped agent releases it. Each command runs as a separate native Nomad batch job. Closing the client leaves the job running. After exit, Nomad frees its CPU and memory. A later command uses the same files. Pause stops the current command. Resume means submitting a new command against the retained files. Program checkpoints belong in that directory.
 
 ## Operator and agent workflow
 
@@ -10,7 +10,7 @@ The API base is `https://api.sankalpjha.dev/__poolctl/api`. Supply credentials v
 
 | Request | Credential | Result |
 | --- | --- | --- |
-| `POST /workspaces` with `{"name":"parser-build","architecture":"arm64"}` | Operator | Workspace ID and one-time token |
+| `POST /workspaces` with `{"name":"parser-build","architecture":"arm64"}` | Operator or enrolled requester | Workspace ID and scoped token |
 | `GET /workspaces` | Operator | Reservations, latest run state and queue |
 | `GET /workspaces/{id}` | Operator or workspace | Placement, run history, recent output and cleanup state |
 | `POST /workspaces/{id}/runs` with `{"id":"build-1","command":"make test"}` | Operator or workspace | Queued detached run. Retry the same ID and command after a lost response |
@@ -55,7 +55,7 @@ The image launcher verifies a bounded slot mount and a root-owned slot directory
 
 ## Enroll the first ARM64 slot
 
-Enrollment is a separate infrastructure change. Read the deployment and node runbooks, inspect the live worker and its allocations, back up affected configuration and use a maintenance window for any required Nomad client restart. Never enroll the control plane. Keep the CachyOS laptop outside this rollout.
+Enrollment is a separate infrastructure change. Read the deployment and node runbooks, inspect the live worker and its allocations, back up affected configuration and use a maintenance window for any required Nomad client restart. Never enroll the control plane. For an AMD64 laptop, follow the dedicated datacenter procedure below.
 
 1. Build `compute/image` for Linux ARM64, run `compute/smoke.sh IMAGE` locally, and publish the reviewed image to a registry the worker can pull. Record its immutable manifest digest.
 2. Prepare one empty, private, persistent filesystem per slot. Use a dedicated data device or a fully allocated fixed-size filesystem image. Size it at most 8 GiB, budget inodes, use `nodev,nosuid` and allow executable build outputs. Keep its root owned by root with mode 0755. Place a root-owned, mode 0444 file named `.poolctl-slot` at its root containing exactly the slot volume name and a newline. Verify the mount device, capacity and persistence with `findmnt` and `df`. Keep the underlying mountpoint empty so a failed mount cannot pass the marker check. Distinct slots must have distinct filesystems. Reserve backing capacity before enrollment so writes cannot grow into the system disk.
@@ -97,3 +97,55 @@ See [Oracle agent deployment](deployment.md), [node operations](agent-runbook.md
 From the repository root run `go test -race ./...`, `go vet ./...`, `docker build -t myprod-compute:test compute/image`, `compute/smoke.sh myprod-compute:test` and `compute/nomad-smoke.sh`. The image smoke builds and executes a C program across separate containers, exercises file transfer and checks stale-lease rejection. The Nomad smoke submits both job types to the repository-pinned server in a disposable, clientless cluster. Neither smoke uses Oracle credentials.
 
 A local ARM64 VM canary also exercised the complete path with Nomad 2.0.4, Docker, the hosted-agent HTTP handlers and a separate HTTP backend allocation. It uploaded C source through the scoped API, stopped the staging run, compiled and executed the program in a new allocation, fetched its saved result, and released the workspace. A second workspace reused the same slot and verified that the original source, executable and result were absent. The backend returned HTTP 200 during compute and retained its original allocation ID after both releases.
+
+## One-time access for an autonomous agent
+
+The dashboard advertises `/llms.txt` and `/compute-agent.txt`. An agent can follow the public compute contract once it has a private identity. Set up one requester per agent. The requester can acquire one outstanding workspace and retry the same name and architecture to recover its scoped token. It cannot list other tasks, rotate credentials or operate a worker. A release in progress counts against its limit.
+
+Generate the secret once on the machine that will hold it. The following command creates a new private file and prints only its digest.
+
+```sh
+python3 - <<'PY'
+import hashlib, os, secrets
+key = "wc1_" + secrets.token_hex(32)
+with os.fdopen(os.open("compute-requester.key", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+    f.write(key + "\n")
+print(hashlib.sha256(key.encode()).hexdigest())
+PY
+```
+
+Add `"agentKeys":{"build-agent":"<printed digest>"}` to the existing compute JSON. Restart the control agent using the deployment runbook. Give the requester secret to the agent runtime as `MYPROD_COMPUTE_KEY`, or keep it on a private SSH gateway. Removing its digest and restarting disables future acquisitions. Release or rotate any outstanding workspace token separately.
+
+For SSH acquisition, use an existing private gateway reachable independently of the laptop. Install `compute/ssh-reserve.py` root-owned at `/usr/local/libexec/myprod-ssh-reserve.py`. Give the dedicated gateway account read access to its requester secret. Install **only the agent's public key** as a restricted forced command on that account:
+
+```text
+restrict,command="/usr/bin/python3 -I /usr/local/libexec/myprod-ssh-reserve.py /etc/myprod/build-agent.key" ssh-ed25519 REPLACE_WITH_AGENT_PUBLIC_KEY
+```
+
+Use a dedicated account with key-only login, no sudo, no Docker access, and operator-owned SSH configuration. Configure the client alias `myprod-compute` with that private gateway, account, identity and pinned host key. The agent runs `ssh -T myprod-compute reserve amd64 project-build`. The gateway returns a workspace credential through SSH and the agent uses the scoped HTTPS API for runs and files. Keep stdout private. The dashboard URL remains the discovery address. No SSH service is added to Vercel or to workspace containers.
+
+The operator panel shows active reservations, requesting identity, architecture, worker, resource envelope, recent output and timestamped transitions. The store keeps 48 events per workspace and 64 released summaries. Release history excludes command bodies, credentials and output.
+
+## Intermittent CachyOS AMD64 worker
+
+Use a small Linux VM on the laptop if it already hosts other services. Give that VM a fixed CPU, memory and disk ceiling and configure it to start with the laptop. Its storage must survive guest or host reboots. The node can remain offline until power and connectivity return.
+
+1. Establish a bidirectional private route to the existing Nomad control plane and its advertised address. Use the pool's private WireGuard overlay with an outbound peer behind home NAT, or a reviewed private routed alternative. A Tailscale SSH alias establishes operator access only. Keep Nomad and worker HTTP ports private.
+2. Enroll the Linux guest as a client-only worker with a stable node name and persistent Nomad data directory. Set its Nomad **datacenter to `myprod-compute`** before first registration. Existing backend jobs target `pool`. The ordinary worker bootstrap targets that application datacenter and is unsuitable unchanged. Verify private TLS/ACL configuration, node registration, Docker, disk mounts and that the node hosts zero application allocations.
+3. Prepare an independent, bounded slot filesystem and marker using the enrollment procedure above. Publish the updated launcher as a multi-platform OCI index for linux/arm64 and linux/amd64. Use the index digest in the compute config. Keep existing leased slot definitions stable until cleanup.
+4. Append an entry like the following, using measured host capacity to choose its limits. `hostMemoryReserveMB` also applies to live memory admission and pressure checks. Leave resources for laptop services outside the VM as well.
+
+   ```json
+   {"node":"cachyos-compute","architecture":"amd64","volume":"compute-x86-1",
+    "cpuMHz":500,"memoryMB":512,"hostCPUReserveMHz":1000,"hostMemoryReserveMB":1024}
+   ```
+
+5. Test a checkpointed build, drop the **guest's** network temporarily during a disposable run, then reconnect. Verify original placement, saved files, exit evidence, deferred cleanup, clean reuse and sustained health of the laptop's other services before increasing limits.
+
+New AMD64 requests wait for an eligible AMD64 slot. Existing workspaces keep their original disk. The Nomad disconnect policy requests a 24-hour reconnection window and retains the original allocation. A durable on-volume job ID claim prevents executing the same user command twice across allocation replacements. A power loss can interrupt an in-flight build. On a lost run, inspect checkpoints and use a fresh run ID for a deliberate retry. A release requested during downtime revokes access immediately and completes after storage cleanup on the original worker.
+
+### Recover the context of an interrupted task
+
+An agent holding the workspace token can reconnect to `GET /workspaces/{workspace}/runs/{id}`. It gets the latest persisted scheduler observation, waiting reason and start of the current blockage, captured output tails, available exit evidence, and a recommended action. Resource admission failures apply to the original run ID, including before allocation. An offline worker can leave the last confirmed phase as running. The blocker explains why execution can no longer be observed.
+
+After two minutes with the same blocker, or 90 seconds without a scheduler check on active work, the report asks the agent to report the blocker and stop polling. This advisory leaves both the command and files intact. A terminal report asks the agent to inspect or collect results. A missing Nomad record cannot establish whether the command succeeded. Reports retain the last captured output when log retrieval fails. Detailed lookup covers the most recent 16 runs. Older run IDs with retained receipts return HTTP 410. Release revokes access and the operator history retains lifecycle events.

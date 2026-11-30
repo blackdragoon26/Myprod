@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Model only the endpoints the workspace scheduler is allowed to touch.
@@ -134,7 +135,7 @@ func TestComputeReservationLifecycle(t *testing.T) {
 	path := "/" + one.Workspace.ID
 	computeCall(t, s, "GET", "", one.Token, "", 401)
 	computeCall(t, s, "DELETE", "/"+two.Workspace.ID, one.Token, "", 401)
-	computeCall(t, s, "POST", "", "operator", `{"name":"x86","architecture":"amd64"}`, 400)
+	computeCall(t, s, "POST", "", "operator", `{"name":"x86","architecture":"amd64"}`, 409)
 	body := `{"id":"build","command":"make"}`
 	computeCall(t, s, "POST", path+"/runs", one.Token, body, 202)
 	computeCall(t, s, "POST", path+"/runs", one.Token, body, 200)
@@ -270,5 +271,120 @@ func TestWorkspaceFileOutputIsBounded(t *testing.T) {
 	_, err := out.Write(make([]byte, computeFileLimit+1))
 	if err == nil || out.buf.Len() != 0 {
 		t.Fatal("oversized transfer accepted")
+	}
+}
+
+func TestSelfServiceAcquireAndReleaseHistory(t *testing.T) {
+	s, _ := computeTestServer(t)
+	key := "wc1_" + strings.Repeat("a", 64)
+	s.compute.config.AgentKeys = map[string]string{"build-agent": computeDigest(key)}
+	const req = `{"name":"build","architecture":"arm64"}`
+	a := computeCall(t, s, "POST", "", key, req, 201)
+	retry := computeCall(t, s, "POST", "", key, req, 200)
+	if a.Token != retry.Token || a.Workspace.ID != retry.Workspace.ID {
+		t.Fatal("acquisition replay changed credentials")
+	}
+	computeCall(t, s, "GET", "", key, "", 403)
+	computeCall(t, s, "DELETE", "/"+a.Workspace.ID, key, "", 403)
+	computeCall(t, s, "POST", "", key, `{"name":"second"}`, 409)
+	computeCall(t, s, "DELETE", "/"+a.Workspace.ID, a.Token, "", 202)
+	computeTicks(t, s, 1)
+	history, err := s.compute.history()
+	if err != nil || len(history) != 1 {
+		t.Fatal(history, err)
+	}
+	last := history[0]
+	if last.Requester != "build-agent" || last.Digest != "" || last.Events[len(last.Events)-1].Text != "Released" {
+		t.Fatal(last)
+	}
+	computeCall(t, s, "POST", "", key, `{"name":"second"}`, 201)
+}
+func TestLaptopPlacementAndDisconnect(t *testing.T) {
+	s, f := computeTestServer(t)
+	slot := s.compute.config.Slots[0]
+	slot.Architecture = "amd64"
+	slot.Volume = "compute-laptop"
+	s.compute.config.Slots = append(s.compute.config.Slots, slot)
+	a := computeCall(t, s, "POST", "", "operator", `{"name":"x86","architecture":"amd64"}`, 201)
+	computeTicks(t, s, 1)
+	w, err := s.compute.read(a.Workspace.ID)
+	if err != nil || w.Slot != nil {
+		t.Fatal("matched ARM worker", err)
+	}
+	job := workspaceJob("job", "id", slot, "image", "true", false)["Job"].(fields)
+	if job["Datacenters"].([]string)[0] != "myprod-compute" || job["TaskGroups"].([]fields)[0]["Disconnect"].(fields)["Replace"] != false {
+		t.Fatal(job)
+	}
+	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
+		if path == "/v1/nodes" {
+			return json.Unmarshal([]byte("[]"), out)
+		}
+		return f.request(ctx, method, path, body, out)
+	}
+	w.Slot = &slot
+	w.Phase = "ready"
+	w.Runs = []computeRun{{ID: "original", Job: "original", Phase: "running"}}
+	if err = s.compute.save(w); err != nil {
+		t.Fatal(err)
+	}
+	computeTicks(t, s, 2)
+	w, err = s.compute.read(w.ID)
+	if err != nil || w.Slot.Volume != "compute-laptop" || w.Runs[0].Phase != "running" || w.Message != errWorkerOffline.Error() || len(f.jobs) != 0 {
+		t.Fatal(w, err)
+	}
+}
+
+func TestAgentCanRecoverBlockedRunByID(t *testing.T) {
+	s, f := computeTestServer(t)
+	a := computeCall(t, s, "POST", "", "operator", `{"name":"recover"}`, 201)
+	path := "/" + a.Workspace.ID
+	computeCall(t, s, "POST", path+"/runs", a.Token, `{"id":"compile","command":"private-command"}`, 202)
+	f.cpu = 100
+	computeTicks(t, s, 2)
+	req := httptest.NewRequest("GET", "/__poolctl/api/workspaces"+path+"/runs/compile", nil)
+	req.Header.Set("Authorization", "Bearer "+a.Token)
+	rec := httptest.NewRecorder()
+	s.handleWorkspace(rec, req)
+	var got struct {
+		Run    computeRun
+		Report runReport
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 200 || got.Report.Action != "wait" || got.Run.BlockedSince == nil || !strings.Contains(got.Run.Blocker, "headroom") || strings.Contains(rec.Body.String(), "private-command") {
+		t.Fatal(rec.Body.String())
+	}
+	now := got.Run.BlockedSince.Add(3 * time.Minute)
+	if got.Run.report(now).Action != "report_blocker" {
+		t.Fatal("stale observation should be reported")
+	}
+	got.Run.CheckedAt = &now
+	if got.Run.report(now).Action != "report_blocker" {
+		t.Fatal("persistent capacity block should be reported")
+	}
+	computeCall(t, s, "GET", path+"/runs/compile", "ws1_invalid", "", 401)
+	if len(f.jobs) != 0 {
+		t.Fatal("observation submitted work")
+	}
+}
+func TestFailureRetainsOutputAndExitEvidence(t *testing.T) {
+	s, _ := computeTestServer(t)
+	r := computeRun{ID: "run", Job: "compute-fixture", Phase: "running", Output: "previous compiler output"}
+	s.compute.request = func(_ context.Context, _ string, path string, _ any, out any) error {
+		switch {
+		case strings.Contains(path, "/allocations?"):
+			return json.Unmarshal([]byte(`[{"ID":"alloc","JobID":"compute-fixture","Namespace":"myprod-compute","ClientStatus":"failed","TaskStates":{"compute":{"Events":[{"Type":"Terminated","ExitCode":137,"OOMKilled":true}]}}}]`), out)
+		case strings.Contains(path, "/logs/"):
+			return errors.New("worker logs unavailable")
+		default:
+			return json.Unmarshal([]byte(`{"Status":"dead"}`), out)
+		}
+	}
+	if err := s.observeComputeRun(context.Background(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Phase != "failed" || r.Exit == nil || *r.Exit != 137 || r.Output != "previous compiler output" || !r.LogsIncomplete || !strings.Contains(r.Reason, "out-of-memory") || r.report(time.Now()).Action != "inspect_results" {
+		t.Fatal(r)
 	}
 }

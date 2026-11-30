@@ -8,6 +8,7 @@
   <meta name="author" content="Sankalp Jha">
   <link rel="canonical" href="https://control.sankalpjha.dev/">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Myprod agent context">
+  <link rel="alternate" type="text/plain" href="/compute-agent.txt" title="Agent compute instructions">
   <title>Myprod Control</title>
   <style>
     /* ---------- Design tokens ---------- */
@@ -621,6 +622,20 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; }
     }
+    #compute-panel { background: linear-gradient(140deg,var(--surface-2),var(--surface) 46%); }
+    #compute-panel .card-head { align-items:center; flex-wrap:wrap; }
+    #compute-panel .card-head h2 { color:var(--text); font-size:18px; text-transform:none; letter-spacing:0; }
+    .compute-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(230px,2fr); gap:18px; margin-top:16px; }
+    #compute-create,.compute-actions,.compute-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    #compute-create select { background:var(--surface); color:var(--text); border:1px solid var(--border-strong); border-radius:6px; padding:7px; }
+    .compute-row,.compute-feed { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px; margin-top:8px; overflow-wrap:anywhere; }
+    .compute-row small { display:block; color:var(--text-muted); margin:5px 0 10px; }
+    .compute-actions button { font-size:12px; padding:4px 8px; }
+    #compute-feed { max-height:320px; overflow:auto; padding-left:0; list-style:none; }
+    #compute-feed li { padding:7px 0; border-bottom:1px solid var(--border); }
+    #compute-feed time { display:block; color:var(--text-muted); font-size:11px; }
+    #compute-result { white-space:pre-wrap; max-height:300px; overflow:auto; }
+    @media(max-width:760px){.compute-grid{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -756,9 +771,10 @@
           </section>
 
           <section id="compute-panel" class="span-12 card" hidden>
-            <div class="card-head"><h2>Compute workspaces</h2><button type="button" id="compute-refresh">Refresh</button></div>
-            <form id="compute-create"><label>Workspace name <input name="workspace" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="arm-build"></label> <button>Reserve ARM64 workspace</button></form>
-            <div id="compute-list"></div>
+            <div class="card-head"><h2>Compute workspaces</h2><div class="actions"><a href="/compute-agent.txt">Agent instructions</a><button type="button" id="compute-refresh">Refresh</button></div></div>
+            <form id="compute-create"><label>Workspace name <input name="workspace" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="arm-build"></label> <label>Architecture <select name="architecture"><option>arm64</option></select></label><button>Reserve workspace</button></form>
+            <div id="compute-workers" class="compute-actions" style="margin-top:12px"></div><div class="compute-grid"><div><h3 id="compute-count">Reservations</h3><div id="compute-list"></div></div>
+              <section class="compute-feed"><h3>Recent activity</h3><ol id="compute-feed"></ol></section></div>
             <dialog id="compute-token"><h3>Workspace access</h3><p>Copy the workspace ID and token for your agent.</p><textarea readonly id="compute-secret" aria-label="Workspace credentials"></textarea><form method="dialog"><button>Done</button></form></dialog>
             <pre id="compute-result" role="status"></pre>
           </section>
@@ -1667,6 +1683,10 @@
       if (!unlocked) {
         document.getElementById("compute-panel").hidden = true;
         document.getElementById("compute-list").replaceChildren();
+        document.getElementById("compute-feed").replaceChildren();
+        document.getElementById("compute-workers").replaceChildren();
+        computeGeneration++;
+        computeSignature = "";
         document.getElementById("compute-result").textContent = "";
         document.getElementById("compute-token").close();
         document.getElementById("compute-secret").value = "";
@@ -2393,15 +2413,51 @@
     const computeSecret = document.getElementById("compute-secret");
     computeDialog.addEventListener("close", () => { computeSecret.value = ""; });
 
+    let computeGeneration = 0;
+    let computeSignature = "";
+    function computeText(tag, text, className) {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      if (className) el.className = className;
+      return el;
+    }
     async function loadWorkspaces() {
+      const generation = ++computeGeneration;
       try {
         const data = await agentFetch("/workspaces");
-        if (computePanel.hidden) return;
+        if (computePanel.hidden || generation !== computeGeneration) return;
+        const signature = JSON.stringify(data);
+        if (signature === computeSignature) return;
+        computeSignature = signature;
+        const select = document.querySelector("#compute-create select");
+        const previous = select.value;
+        document.getElementById("compute-workers").replaceChildren(...(data.workers || []).map(worker => {
+          const held = data.workspaces.filter(ws => ws.slot?.node === worker.node).length;
+          return computeText("span",worker.node + " · " + worker.architecture + " · " + worker.status + " · " + held + "/" + worker.slots + " reserved","pill " + (worker.status === "ready" ? "ok" : "warn"));
+        }));
+        const arches = [...new Set((data.slots || [{architecture:"arm64"}]).map(slot => slot.architecture || "arm64"))];
+        select.replaceChildren(...arches.map(arch => new Option(arch, arch)));
+        if (arches.includes(previous)) select.value = previous;
+        document.getElementById("compute-count").textContent = "Reservations · " + data.workspaces.length;
+        const events = [...data.workspaces, ...(data.released || [])].flatMap(ws => (ws.events || []).map(e => ({...e, name:ws.name})));
+        events.sort((a,b) => Date.parse(b.at)-Date.parse(a.at));
+        const feed=document.getElementById("compute-feed");
+        feed.replaceChildren(...events.slice(0,60).map(e => {
+          const li=computeText("li", e.name + " · " + e.text);
+          li.append(computeText("time", new Date(e.at).toLocaleString()));
+          return li;
+        }));
+        if (!events.length) feed.append(computeText("li","No recorded activity."));
         const list = document.getElementById("compute-list");
         list.replaceChildren();
         for (const ws of data.workspaces) {
-          const row = document.createElement("p");
-          row.append(document.createTextNode([ws.name, ws.id, ws.phase, ws.slot?.node, ws.runs?.[0]?.phase, ws.message].filter(Boolean).join(" · ") + " "));
+          const row=computeText("article","","compute-row");
+          const title=computeText("div","","compute-title");
+          const phase=ws.runs?.at(-1)?.phase || ws.phase;
+          title.append(computeText("strong",ws.name),computeText("span",ws.phase==="releasing" ? "releasing" : phase,"pill " + (ws.message || phase==="failed" ? "warn" : "plain")));
+          row.append(title,computeText("small",[ws.architecture || "arm64",ws.slot?.node || "Awaiting placement",ws.slot && (ws.slot.cpuMHz+" MHz / "+ws.slot.memoryMB+" MiB"),ws.requester,ws.message].filter(Boolean).join(" · ")));
+          const actions=computeText("div","","compute-actions");
+          row.append(actions);
           for (const action of ["Inspect", "Run", "Pause", "Rotate token", "Release"]) {
             const button = document.createElement("button");
             button.textContent = action;
@@ -2432,23 +2488,27 @@
                   if (!window.confirm("Release " + ws.name + " and permanently delete its files?")) return;
                   result = await agentFetch(path, { method: "DELETE" });
                 }
-                if (!computePanel.hidden) computeResult.textContent = JSON.stringify(result.workspace, null, 2);
+                if (!computePanel.hidden) computeResult.textContent = [result.workspace.name + " · " + result.workspace.phase, result.workspace.id, result.workspace.message, ...(result.workspace.runs || []).map(r => [r.id + " · " + r.phase, r.exitCode != null ? "Exit " + r.exitCode : "",r.reason,r.output].filter(Boolean).join("\n"))].filter(Boolean).join("\n");
                 await loadWorkspaces();
               } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
               finally { button.disabled = false; }
             };
-            row.append(button);
+            actions.append(button);
           }
           list.append(row);
         }
+        if (!data.workspaces.length) list.append(computeText("p","No active reservations.","muted"));
       } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
     }
+    setInterval(() => {
+      if (!document.hidden && !computePanel.hidden && !computeDialog.open && !document.activeElement?.matches("#compute-create input, #compute-create select")) loadWorkspaces();
+    }, 15000);
     document.getElementById("compute-refresh").onclick = loadWorkspaces;
     document.getElementById("compute-create").onsubmit = async event => {
       event.preventDefault();
       const form = event.currentTarget;
       try {
-        const data = await agentFetch("/workspaces", { method: "POST", body: JSON.stringify({ name: form.elements.workspace.value, architecture: "arm64" }) });
+        const data = await agentFetch("/workspaces", { method: "POST", body: JSON.stringify({ name: form.elements.workspace.value, architecture: form.elements.architecture.value }) });
         if (computePanel.hidden) return;
         computeSecret.value = data.workspace.id + "\n" + data.token;
         computeDialog.showModal();

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/blackdragoon26/Myprod/internal/pool"
+	"time"
 )
 
 type computeResources struct {
@@ -15,6 +16,8 @@ type computeResources struct {
 
 // Charge the entire enrolled compute envelope plus registered backend requests
 // and one extra backend allocation for rolling replacement, even when idle.
+var errComputeIneligible = errors.New("worker draining or ineligible")
+var errWorkerOffline = errors.New("worker offline or ineligible; workspace retained on its original disk")
 var errComputeHeadroom = errors.New("waiting for backend and rollout headroom")
 var errWorkerPressure = errors.New("waiting for worker memory or disk headroom")
 
@@ -26,15 +29,19 @@ func (s *server) checkComputeCapacity(ctx context.Context, slot computeSlot, run
 	}
 	var id string
 	for _, n := range nodes {
-		if n.Name == slot.Node && n.Status == "ready" && !n.Drain && n.SchedulingEligibility == "eligible" {
+		if n.Name == slot.Node && n.Status == "ready" {
+			if n.Drain || n.SchedulingEligibility != "eligible" {
+				return errComputeIneligible
+			}
 			id = n.ID
 			break
 		}
 	}
 	if id == "" {
-		return errors.New("waiting for a ready worker")
+		return errWorkerOffline
 	}
 	var n struct {
+		Datacenter                       string
 		Attributes                       map[string]string
 		NodeResources, ReservedResources computeResources
 		HostVolumes                      map[string]struct{ ReadOnly bool }
@@ -43,7 +50,7 @@ func (s *server) checkComputeCapacity(ctx context.Context, slot computeSlot, run
 		return err
 	}
 	vol, ok := n.HostVolumes[slot.Volume]
-	if !ok || vol.ReadOnly || n.Attributes["cpu.arch"] != "arm64" || n.Attributes["kernel.name"] != "linux" {
+	if !ok || vol.ReadOnly || n.Attributes["cpu.arch"] != computeArch(slot.Architecture) || (slot.Architecture == "amd64" && n.Datacenter != slot.datacenter()) || n.Attributes["kernel.name"] != "linux" {
 		return errors.New("worker architecture or storage does not match enrollment")
 	}
 	cfg, state, err := s.store.Load()
@@ -58,14 +65,17 @@ func (s *server) checkComputeCapacity(ctx context.Context, slot computeSlot, run
 	if err != nil {
 		return err
 	}
+	reserveCPU, reserveMemory := 500, 512
 	for _, other := range s.compute.config.Slots {
 		if other.Node == slot.Node {
+			reserveCPU = max(reserveCPU, other.HostCPUReserveMHz)
+			reserveMemory = max(reserveMemory, other.HostMemoryReserveMB)
 			cpu += other.CPU
 			mem += other.MemoryMB
 		}
 	}
 	totalCPU := max(n.NodeResources.CPU.CpuShares, n.NodeResources.Processors.TotalCompute)
-	if cpu+largestCPU+max(500, n.ReservedResources.CPU.CpuShares) > totalCPU || mem+largestMem+max(512, n.ReservedResources.Memory.MemoryMB) > n.NodeResources.Memory.MemoryMB {
+	if cpu+largestCPU+max(reserveCPU, n.ReservedResources.CPU.CpuShares) > totalCPU || mem+largestMem+max(reserveMemory, n.ReservedResources.Memory.MemoryMB) > n.NodeResources.Memory.MemoryMB {
 		return errComputeHeadroom
 	}
 	var stats nomadClientStats
@@ -76,7 +86,7 @@ func (s *server) checkComputeCapacity(ctx context.Context, slot computeSlot, run
 	if disk.Size == 0 || stats.Memory.Available == 0 && stats.Memory.Total == 0 {
 		return errors.New("worker telemetry unavailable")
 	}
-	needed := 512
+	needed := reserveMemory
 	if !running {
 		needed += slot.MemoryMB
 	}
@@ -143,6 +153,8 @@ type computeAllocation struct {
 			Type           string
 			DisplayMessage string
 			FailsTask      bool
+			Signal         int
+			OOMKilled      bool
 			ExitCode       int
 		}
 	}
@@ -161,7 +173,7 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 			r.Phase = "paused"
 		} else {
 			r.Phase = "failed"
-			r.Output = "Nomad job is no longer available"
+			r.Reason = "Nomad job record unavailable; command outcome unknown"
 		}
 		return nil
 	}
@@ -185,13 +197,21 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 			return errors.New("unexpected allocation identity")
 		}
 		if !terminalAllocation(a.ClientStatus) {
+			if a.ClientStatus == "lost" && job.Status == "dead" {
+				r.Phase = "failed"
+				r.Reason = "Allocation lost; inspect saved files before starting another run"
+				return nil
+			}
 			if a.ClientStatus == "lost" || a.ClientStatus == "unknown" {
 				return errors.New("waiting for worker to confirm termination")
+			}
+			if a.ClientStatus == "pending" && r.Phase != "stopping" {
+				return errors.New("Worker allocation is pending; command start has not been confirmed")
 			}
 			if a.ClientStatus == "running" && r.Phase != "stopping" {
 				r.Phase = "running"
 				r.Allocation = a.ID
-				r.Output = s.computeLogs(ctx, a.ID)
+				s.captureComputeLogs(ctx, r, a.ID)
 			}
 			return nil
 		}
@@ -200,6 +220,9 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 		}
 	}
 	if job.Status != "dead" {
+		if len(allocs) == 0 {
+			return s.computePlacementReason(ctx, path)
+		}
 		return nil
 	}
 	if r.Phase == "stopping" {
@@ -208,7 +231,7 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 	}
 	r.Phase = "failed"
 	if last != nil {
-		r.Output = s.computeLogs(ctx, last.ID)
+		s.captureComputeLogs(ctx, r, last.ID)
 		for _, e := range last.TaskStates["compute"].Events {
 			if e.FailsTask || e.Type == "Failed Validation" || e.Type == "Driver Failure" || e.Type == "Setup Failure" {
 				r.Reason = e.DisplayMessage[:min(len(e.DisplayMessage), 512)]
@@ -216,27 +239,104 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 			if e.Type == "Terminated" {
 				code := e.ExitCode
 				r.Exit = &code
+				switch {
+				case e.OOMKilled:
+					r.Reason = "Worker reported an out-of-memory kill"
+				case e.Signal != 0:
+					r.Reason = fmt.Sprintf("Command terminated by signal %d", e.Signal)
+				case code != 0 && r.Reason == "":
+					r.Reason = fmt.Sprintf("Command exited with code %d", code)
+				}
 			}
 		}
 		if last.ClientStatus == "complete" && r.Exit != nil && *r.Exit == 0 {
 			r.Phase = "done"
 		}
 	}
+	if r.Phase == "failed" && r.Reason == "" {
+		r.Reason = "Nomad ended the job without a confirmed successful exit; inspect saved files"
+	}
 	return nil
+}
+
+// Nomad evaluations expose scheduler evidence even before a worker has logs.
+func (s *server) computePlacementReason(ctx context.Context, path string) error {
+	var evaluations []struct {
+		CreateIndex    uint64
+		FailedTGAllocs map[string]struct{ DimensionExhausted map[string]int }
+	}
+	if err := s.compute.request(ctx, "GET", path+"/evaluations"+workspaceQuery, nil, &evaluations); err == nil && len(evaluations) > 0 {
+		newest := evaluations[0]
+		for _, e := range evaluations[1:] {
+			if e.CreateIndex > newest.CreateIndex {
+				newest = e
+			}
+		}
+		counts := newest.FailedTGAllocs["workspace"].DimensionExhausted
+		for _, dimension := range []string{"cpu", "memory", "disk"} {
+			if counts[dimension] > 0 {
+				return fmt.Errorf("Nomad placement blocked: insufficient %s", dimension)
+			}
+		}
+	}
+	return errors.New("Nomad accepted the job; waiting for an allocation on the enrolled worker")
 }
 
 type computeLog string
 
-func (s *server) computeLogs(ctx context.Context, alloc string) string {
+func (s *server) captureComputeLogs(ctx context.Context, r *computeRun, alloc string) {
 	output := ""
+	incomplete := false
 	for _, stream := range []string{"stdout", "stderr"} {
 		var tail computeLog
 		path := "/v1/client/fs/logs/" + alloc + workspaceQuery + "&task=compute&follow=false&plain=true&origin=end&offset=4096&type=" + stream
 		if err := s.compute.request(ctx, "GET", path, nil, &tail); err != nil {
-			output += fmt.Sprintf("[%s unavailable]\n", stream)
+			incomplete = true
 		} else if tail != "" {
 			output += fmt.Sprintf("[%s]\n%s\n", stream, tail)
 		}
 	}
-	return output
+	r.LogsIncomplete = incomplete
+	if (!incomplete || r.Output == "") && output != "" {
+		r.Output = output
+	}
+}
+
+type computeWorker struct {
+	Node         string `json:"node"`
+	Architecture string `json:"architecture"`
+	Status       string `json:"status"`
+	Slots        int    `json:"slots"`
+}
+
+func (s *server) computeWorkers(parent context.Context) []computeWorker {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	var nodes []nomadNode
+	err := s.compute.request(ctx, "GET", "/v1/nodes", nil, &nodes)
+	var workers []computeWorker
+	seen := map[string]int{}
+	for _, slot := range s.compute.config.Slots {
+		if i, ok := seen[slot.Node]; ok {
+			workers[i].Slots++
+			continue
+		}
+		status := "offline"
+		if err != nil {
+			status = "unknown"
+		} else {
+			for _, node := range nodes {
+				if node.Name == slot.Node {
+					status = node.Status
+					if node.Status == "ready" && (node.Drain || node.SchedulingEligibility != "eligible" || !s.computeEligible(slot.Node)) {
+						status = "ineligible"
+					}
+					break
+				}
+			}
+		}
+		seen[slot.Node] = len(workers)
+		workers = append(workers, computeWorker{slot.Node, computeArch(slot.Architecture), status, 1})
+	}
+	return workers
 }
