@@ -13,7 +13,6 @@ The first target is personal projects, not enterprise high availability.
 ## Project Links
 
 - Production dashboard: <https://control.sankalpjha.dev/>
-- Vercel fallback: <https://myprod-control.vercel.app/>
 - Repository: <https://github.com/blackdragoon26/Myprod>
 - Agent provisioning runbook: [docs/agent-runbook.md](docs/agent-runbook.md)
 - LLM operator guide: [docs/llm-operator-guide.md](docs/llm-operator-guide.md)
@@ -106,8 +105,8 @@ The production control dashboard is:
 https://control.sankalpjha.dev/
 ```
 
-`https://myprod-control.vercel.app/` remains a fallback Vercel alias, not the
-canonical operator URL. The hosted dashboard shows the Oracle pool shape, runs
+`https://myprod-control.vercel.app/` redirects to the production dashboard.
+The hosted dashboard shows the Oracle pool shape, runs
 live HTTP/HTTPS smoke checks through `/api/smoke`, and calls the Oracle-local
 `poolctl agent` through `https://api.sankalpjha.dev/__poolctl`. Human operators
 normally authenticate with an invite-only Clerk email OTP. **Recovery token**

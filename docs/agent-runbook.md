@@ -10,8 +10,7 @@ The production dashboard at
 pool and controls already registered nodes through the Oracle-local agent. It
 does not create cloud resources or perform the first SSH join.
 
-`https://myprod-control.vercel.app/` is the fallback Vercel alias. Use the
-custom production domain for ordinary operation and authentication.
+`https://myprod-control.vercel.app/` redirects to the production domain.
 
 New VPS registration and joining currently run from an SSH-capable checkout of
 this repository using the local `poolctl web` operator surface. This is
@@ -22,7 +21,6 @@ to Vercel.
 
 - Repository: <https://github.com/blackdragoon26/Myprod>
 - Production dashboard: <https://control.sankalpjha.dev/>
-- Vercel fallback: <https://myprod-control.vercel.app/>
 - Oracle control plane: `ubuntu@140.245.5.201`, overlay `10.44.0.1`
 - Worker guide: [`digitalocean-worker.md`](digitalocean-worker.md)
 - Local state: `.poolctl/config.yaml` and `.poolctl/state.yaml` (not committed)

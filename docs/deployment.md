@@ -8,7 +8,8 @@ Production URL:
 https://control.sankalpjha.dev
 ```
 
-Vercel fallback URL: `https://myprod-control.vercel.app`.
+The old `https://myprod-control.vercel.app` address permanently redirects to
+the production dashboard and preserves the requested path and query string.
 
 GitHub repo:
 

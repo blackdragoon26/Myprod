@@ -7,7 +7,6 @@ production boundaries that must not be inferred from old chat history.
 ## Canonical Production Surfaces
 
 - Dashboard: <https://control.sankalpjha.dev/>
-- Vercel fallback alias: <https://myprod-control.vercel.app/>
 - Public agent base: <https://api.sankalpjha.dev/__poolctl/api>
 - Repository: <https://github.com/blackdragoon26/Myprod>
 - Oracle control plane: `ubuntu@140.245.5.201`

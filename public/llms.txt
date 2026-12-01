@@ -2,7 +2,6 @@
 Agent compute instructions: https://control.sankalpjha.dev/compute-agent.txt
 
 Canonical dashboard: https://control.sankalpjha.dev/
-Fallback dashboard: https://myprod-control.vercel.app/
 Source repository: https://github.com/blackdragoon26/Myprod
 LLM operator entry point: https://github.com/blackdragoon26/Myprod/blob/main/docs/llm-operator-guide.md
 ARM64 application and CI/CD contract: https://github.com/blackdragoon26/Myprod/blob/main/docs/arm64-application-cicd.md

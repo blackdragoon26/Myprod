@@ -7,8 +7,8 @@ destroying a node.
 Before changing the hosted dashboard, operator authentication, managed apps,
 CI deploy tokens, Oracle agent binary, or Oracle agent environment, read
 `docs/llm-operator-guide.md` and the specific document it routes to. The
-canonical dashboard is `https://control.sankalpjha.dev/`; the Vercel URL is a
-fallback alias.
+canonical dashboard is `https://control.sankalpjha.dev/`. The legacy Vercel
+address redirects there.
 
 Both current Nomad application nodes are Linux ARM64. Before onboarding an app
 or writing its CI/CD, read `docs/arm64-application-cicd.md`. Do not change the
