@@ -38,7 +38,10 @@ legacy secrets-file, and CI workflows remain unchanged.
    configuration using its previous successfully applied managed version. It
    does not roll back the image or other app configuration. On a failed apply,
    the agent instead automatically restores the entire checkpointed job and
-   verifies its health; if recovery fails it reports operator attention needed.
+   verifies its health. If recovery fails it reports operator attention needed.
+   After successful activation, the agent verifies both version references and
+   removes older runtime versions. The previous version remains available for
+   rollback. An incomplete cleanup is reported separately from deployment health.
 
 An interrupted deployment can leave an app-specific guard file in the agent
 store named `.credential-deploy-<app>`. Ordinary deployment stays blocked

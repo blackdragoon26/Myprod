@@ -126,7 +126,6 @@ func (s *server) workspaceFile(w http.ResponseWriter, r *http.Request, id, token
 		computeError(w, 503, "cannot enforce download deadline")
 		return
 	}
-	defer controller.SetWriteDeadline(time.Time{})
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment")

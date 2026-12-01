@@ -15,6 +15,9 @@ import (
 // replace. A crashed process releases the flock when its descriptor closes.
 func (s Store) lock() (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(s.dir, ".store.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("run poolctl init first: %w", err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -444,6 +444,17 @@ func (s *server) deleteAppCredentials(ctx context.Context, name string) error {
 	if s.secretRequest == nil {
 		return nil
 	}
+	if err := s.pruneRuntimeVersions(ctx, name, nil, nil); err != nil {
+		return err
+	}
+	if err := s.secretRequest(ctx, "DELETE", "/v1/var/"+draftPath(name), nil, nil); err != nil && !errors.Is(err, errNomadMissing) {
+		return err
+	}
+	log.Printf("credential_audit action=delete_app_credentials app=%s", name)
+	return nil
+}
+
+func (s *server) pruneRuntimeVersions(ctx context.Context, name string, active, previous *credentialVersion) error {
 	prefix := "nomad/jobs/" + name + "/web/app-"
 	var variables []nomadVariable
 	if err := s.secretRequest(ctx, "GET", "/v1/vars?prefix="+url.QueryEscape(prefix), nil, &variables); err != nil {
@@ -454,6 +465,9 @@ func (s *server) deleteAppCredentials(ctx context.Context, name string) error {
 		if !strings.HasPrefix(v.Path, prefix) || len(suffix) != 32 {
 			continue
 		}
+		if (active != nil && suffix == active.ID) || (previous != nil && suffix == previous.ID) {
+			continue
+		}
 		if _, err := hex.DecodeString(suffix); err != nil {
 			continue
 		}
@@ -461,9 +475,5 @@ func (s *server) deleteAppCredentials(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	if err := s.secretRequest(ctx, "DELETE", "/v1/var/"+draftPath(name), nil, nil); err != nil && !errors.Is(err, errNomadMissing) {
-		return err
-	}
-	log.Printf("credential_audit action=delete_app_credentials app=%s", name)
 	return nil
 }

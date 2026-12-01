@@ -366,6 +366,10 @@ func TestRenderControlPlane(t *testing.T) {
 	if !strings.Contains(bootstrap, "read_nomad_token()") || strings.Contains(bootstrap, "return 1\n}\n\nparse_nomad_secret_id") {
 		t.Fatal("optional token reader should not fail when no token exists")
 	}
+	if !strings.Contains(bootstrap, `if $SUDO test -s "$file"; then`) ||
+		!strings.Contains(bootstrap, `if $SUDO test -f "$POOLCTL_READY_MARKER"; then`) {
+		t.Fatal("bootstrap must check protected token files and the ready marker with elevated privileges")
+	}
 	if !strings.Contains(bootstrap, "empty-token.") || !strings.Contains(bootstrap, "invalid-token.") {
 		t.Fatal("bootstrap should archive empty or invalid Nomad token files")
 	}

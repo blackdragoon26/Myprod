@@ -57,7 +57,9 @@ case "$1" in
     fi
     test "$(cat .lease)" = "$3"
     mkdir -p .executed
-    mkdir ".executed/${5:-${NOMAD_JOB_ID:?missing job id}}"
+    claim=".executed/${5:-${NOMAD_JOB_ID:?missing job id}}"
+    if test -d "$claim"; then echo "Execution ID already claimed" >&2; exit 125; fi
+    mkdir "$claim"
     sync -f .executed
     mkdir -p data tmp
     chmod 1777 tmp

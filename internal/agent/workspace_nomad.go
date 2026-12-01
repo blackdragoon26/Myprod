@@ -188,6 +188,8 @@ type computeAllocation struct {
 
 var errTerminationUnknown = errors.New("worker lost; waiting for confirmation of command termination")
 
+var errDeadUnconfirmed = fmt.Errorf("Nomad job is dead without worker confirmation: %w", errTerminationUnknown)
+
 func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 	req := s.compute.request
 	path := jobPath(r.Job)
@@ -220,6 +222,9 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 		}
 		if !terminalAllocation(a.ClientStatus) {
 			if a.ClientStatus == "lost" || a.ClientStatus == "unknown" {
+				if job.Status == "dead" {
+					return errDeadUnconfirmed
+				}
 				return errTerminationUnknown
 			}
 			if a.ClientStatus == "pending" && r.Phase != "stopping" {
@@ -241,6 +246,9 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 			return s.computePlacementReason(ctx, path)
 		}
 		return nil
+	}
+	if last == nil {
+		return errDeadUnconfirmed
 	}
 	stopping := r.Phase == "stopping"
 	r.Phase = "failed"
@@ -266,6 +274,10 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 		if last.ClientStatus == "complete" && r.Exit != nil && *r.Exit == 0 {
 			r.Phase = "done"
 		}
+	}
+	if r.Retried && r.Exit != nil && *r.Exit == 125 {
+		r.Exit = nil
+		r.Reason = "Retried dispatch returned reserved launcher status. Original command outcome unknown. Inspect saved files."
 	}
 	if stopping {
 		r.Phase = "paused"

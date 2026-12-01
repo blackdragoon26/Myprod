@@ -282,7 +282,7 @@ func app(store pool.Store, args []string) error {
 }
 
 func deployApp(store pool.Store, appName string) error {
-	cfg, state, err := store.Load()
+	cfg, _, err := store.Load()
 	if err != nil {
 		return err
 	}
@@ -311,8 +311,7 @@ func deployApp(store pool.Store, appName string) error {
 	if placement == "" {
 		placement = node.Name
 	}
-	state.SetApp(app.Name, placement, "deployed")
-	return store.SaveState(state)
+	return store.RecordAppDeployment(app.Name, placement, "")
 }
 
 func guard(store pool.Store, args []string) error {

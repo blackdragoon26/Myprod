@@ -44,6 +44,7 @@ type computeRun struct {
 	BlockedSince   *time.Time `json:"blockedSince,omitempty"`
 	Blocker        string     `json:"blocker,omitempty"`
 	FenceJob       string     `json:"fenceJob,omitempty"`
+	Retried        bool       `json:"retried,omitempty"`
 	StopRequested  bool       `json:"stopRequested,omitempty"`
 	LogsIncomplete bool       `json:"logsIncomplete,omitempty"`
 
@@ -72,6 +73,7 @@ type workspace struct {
 	Message      string            `json:"message,omitempty"`
 }
 type workspaceManager struct {
+	retryGates      [256]sync.Mutex // workspace IDs start with a random hexadecimal digit
 	writer          *os.File
 	activeTransfers map[string]bool
 	transfers       chan struct{}
@@ -289,6 +291,11 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	var workers []computeWorker
 	if len(parts) == 1 && parts[0] == "" && r.Method == "GET" {
 		workers = s.computeWorkers(r.Context())
+	}
+	if parts[0] != "" && (r.Method == "DELETE" || (r.Method == "POST" && len(parts) == 2 && parts[1] == "pause")) {
+		gate := &m.retryGates[parts[0][0]]
+		gate.Lock()
+		defer gate.Unlock()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -735,6 +742,14 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 			if err := s.checkComputeCapacity(ctx, *w.Slot, false); err != nil {
 				return false, err
 			}
+			gate := &s.compute.retryGates[w.ID[0]]
+			gate.Lock()
+			defer gate.Unlock()
+			// Recheck and journal the exact intent after admission, serialized with stop requests.
+			run.Retried = true
+			if err := claim(); err != nil {
+				return false, err
+			}
 			err = s.compute.request(ctx, "POST", "/v1/jobs"+workspaceQuery, workspaceJob(run.Job, w.ID, *w.Slot, s.compute.config.Image, run.Script, run == w.Cleanup), nil)
 		}
 		if err != nil {
@@ -746,19 +761,24 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 		if run.StopRequested {
 			run.Phase = "stopping"
 		}
+		var capacityErr error
 		if run != w.Cleanup && run.Phase != "stopping" {
-			err := s.checkComputeCapacity(ctx, *w.Slot, true)
-			if errors.Is(err, errWorkerOffline) {
-				return false, err
-			}
+			probe, cancel := context.WithTimeout(ctx, 4*time.Second)
+			err := s.checkComputeCapacity(probe, *w.Slot, true)
+			cancel()
 			if errors.Is(err, errComputeIneligible) || errors.Is(err, errComputeHeadroom) || errors.Is(err, errWorkerPressure) {
 				run.Phase = "stopping"
 				run.Reason = "paused to protect worker capacity or placement"
-			} else if err != nil {
-				return false, err
+			} else {
+				capacityErr = err
 			}
 		}
 		err := s.observeComputeRun(ctx, run)
+		if run == w.Cleanup && errors.Is(err, errDeadUnconfirmed) {
+			run.Phase = "failed"
+			run.Reason = "Scrub termination unconfirmed. Inspect storage and retry release."
+			return false, err
+		}
 		if run == w.Cleanup && errors.Is(err, errNomadMissing) {
 			run.Phase = "dispatching" // scrub is idempotent and guarded by the workspace lease
 			return false, err
@@ -766,7 +786,10 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 		if run != w.Cleanup && run.Phase == "stopping" && (errors.Is(err, errNomadMissing) || errors.Is(err, errTerminationUnknown)) {
 			return false, s.fenceRun(ctx, w, run, claim)
 		}
-		return false, err
+		if run.Phase == "done" || run.Phase == "failed" {
+			return false, err
+		}
+		return false, errors.Join(capacityErr, err)
 	}
 	return false, nil
 }
@@ -792,7 +815,7 @@ func (s *server) fenceRun(ctx context.Context, w *workspace, run *computeRun, cl
 		}
 		err = s.compute.request(ctx, "POST", "/v1/jobs"+workspaceQuery, workspaceOperationJob(fence.Job, w.ID, *w.Slot, s.compute.config.Image, run.Job, "fence"), nil)
 	}
-	if errors.Is(err, errTerminationUnknown) {
+	if errors.Is(err, errDeadUnconfirmed) {
 		// A second probe is harmless: both consume the same original ID under the volume lock.
 		run.FenceJob = ""
 		return err

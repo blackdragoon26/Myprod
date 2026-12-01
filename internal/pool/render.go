@@ -216,7 +216,7 @@ ensure_host_ingress_firewall() {
 
   if command -v netfilter-persistent >/dev/null 2>&1; then
     $SUDO netfilter-persistent save || true
-  elif command -v iptables-save >/dev/null 2>&1 && $SUDO test -d /etc/iptables; then
+  elif command -v iptables-save >/dev/null 2>&1 && [ -d /etc/iptables ]; then
     $SUDO sh -c 'iptables-save > /etc/iptables/rules.v4'
   fi
 }
@@ -295,7 +295,7 @@ render_nomad_tls() {
   $SUDO install -d -m 0750 -o nomad -g nomad /etc/nomad.d/tls
   tls_tmp="$(mktemp -d)"
   trap '$SUDO rm -rf "$tls_tmp"' RETURN
-  if [ ! -f /etc/nomad.d/tls/nomad-agent-ca-key.pem ]; then
+  if ! $SUDO test -f /etc/nomad.d/tls/nomad-agent-ca-key.pem; then
     openssl genrsa -out "$tls_tmp/nomad-agent-ca-key.pem" 4096
     openssl req -x509 -new -nodes -key "$tls_tmp/nomad-agent-ca-key.pem" -sha256 -days 3650 \
       -subj "/CN=poolctl-nomad-agent-ca" -out "$tls_tmp/nomad-agent-ca.pem"
@@ -347,7 +347,7 @@ nomad_cli() {
 
 read_nomad_token() {
   for file in "$NOMAD_BOOTSTRAP_TOKEN_FILE" /etc/nomad.d/bootstrap.token /etc/nomad.d/acl/bootstrap.token; do
-    if [ -s "$file" ]; then
+    if $SUDO test -s "$file"; then
       token="$($SUDO awk 'NF { print; exit }' "$file")"
       if [ -n "$token" ]; then
         printf '%%s\n' "$token"
@@ -372,15 +372,15 @@ migrate_nomad_acl_files() {
   $SUDO install -d -m 0700 -o root -g root "$NOMAD_ACL_DIR"
 
   for token_file in "$NOMAD_BOOTSTRAP_TOKEN_FILE" /etc/nomad.d/bootstrap.token /etc/nomad.d/acl/bootstrap.token; do
-    [ -f "$token_file" ] || continue
+    $SUDO test -f "$token_file" || continue
     if ! $SUDO awk 'NF { found=1 } END { exit found ? 0 : 1 }' "$token_file"; then
       $SUDO mv "$token_file" "$NOMAD_ACL_DIR/empty-token.$(basename "$token_file").$(date +%%s)"
     fi
   done
 
   for legacy_json in /etc/nomad.d/bootstrap-token.json /etc/nomad.d/acl/bootstrap-token.json; do
-    [ -f "$legacy_json" ] || continue
-    if [ ! -f "$NOMAD_BOOTSTRAP_JSON_FILE" ]; then
+    $SUDO test -f "$legacy_json" || continue
+    if ! $SUDO test -f "$NOMAD_BOOTSTRAP_JSON_FILE"; then
       $SUDO mv "$legacy_json" "$NOMAD_BOOTSTRAP_JSON_FILE"
       $SUDO chmod 0600 "$NOMAD_BOOTSTRAP_JSON_FILE"
     else
@@ -389,22 +389,22 @@ migrate_nomad_acl_files() {
   done
 
   for legacy_token in /etc/nomad.d/bootstrap.token /etc/nomad.d/acl/bootstrap.token; do
-    if [ -f "$legacy_token" ] && [ ! -f "$NOMAD_BOOTSTRAP_TOKEN_FILE" ]; then
+    if $SUDO test -f "$legacy_token" && ! $SUDO test -f "$NOMAD_BOOTSTRAP_TOKEN_FILE"; then
       $SUDO install -m 0600 -o root -g root "$legacy_token" "$NOMAD_BOOTSTRAP_TOKEN_FILE"
     fi
   done
 
-  if [ -f "$NOMAD_BOOTSTRAP_JSON_FILE" ] && [ ! -f "$NOMAD_BOOTSTRAP_TOKEN_FILE" ]; then
+  if $SUDO test -f "$NOMAD_BOOTSTRAP_JSON_FILE" && ! $SUDO test -f "$NOMAD_BOOTSTRAP_TOKEN_FILE"; then
     token="$(parse_nomad_secret_id "$NOMAD_BOOTSTRAP_JSON_FILE")"
     [ -n "$token" ] && echo "$token" | $SUDO tee "$NOMAD_BOOTSTRAP_TOKEN_FILE" >/dev/null
-    [ -f "$NOMAD_BOOTSTRAP_TOKEN_FILE" ] && $SUDO chmod 0600 "$NOMAD_BOOTSTRAP_TOKEN_FILE"
+    $SUDO test -f "$NOMAD_BOOTSTRAP_TOKEN_FILE" && $SUDO chmod 0600 "$NOMAD_BOOTSTRAP_TOKEN_FILE"
   fi
 }
 
 forget_saved_nomad_tokens() {
   stamp="$(date +%%s)"
   for token_file in "$NOMAD_BOOTSTRAP_TOKEN_FILE" /etc/nomad.d/bootstrap.token /etc/nomad.d/acl/bootstrap.token; do
-    [ -f "$token_file" ] || continue
+    $SUDO test -f "$token_file" || continue
     safe_name="$(basename "$token_file")"
     $SUDO mv "$token_file" "$NOMAD_ACL_DIR/invalid-token.$safe_name.$stamp"
   done
@@ -430,7 +430,7 @@ restart_nomad_or_die() {
 }
 
 archive_nomad_server_state_for_bootstrap() {
-  if [ -f "$POOLCTL_READY_MARKER" ]; then
+  if $SUDO test -f "$POOLCTL_READY_MARKER"; then
     die "Nomad ACL token is missing after control plane was marked ready; refusing to archive server state automatically"
   fi
 
@@ -438,7 +438,7 @@ archive_nomad_server_state_for_bootstrap() {
   echo "Archiving interrupted Nomad server state to /opt/nomad/server.bootstrap-recovery.$stamp."
   $SUDO systemctl stop nomad || true
   $SUDO rm -f /opt/nomad/acl-bootstrap-reset /opt/nomad/server/acl-bootstrap-reset || true
-  if [ -d /opt/nomad/server ]; then
+  if $SUDO test -d /opt/nomad/server; then
     $SUDO mv /opt/nomad/server "/opt/nomad/server.bootstrap-recovery.$stamp"
   fi
   restart_nomad_or_die "fresh bootstrap after interrupted ACL setup"
@@ -568,7 +568,7 @@ render_traefik_config() {
     die "Traefik requires a dedicated service-discovery client token"
   validate_nomad_token "$token"
   $SUDO install -d -m 0750 -o traefik -g traefik /etc/traefik /var/lib/traefik
-  if [ ! -f /var/lib/traefik/acme.json ]; then
+  if ! $SUDO test -f /var/lib/traefik/acme.json; then
     $SUDO install -m 0600 -o traefik -g traefik /dev/null /var/lib/traefik/acme.json
   else
     $SUDO chown traefik:traefik /var/lib/traefik/acme.json
@@ -830,7 +830,7 @@ install_zip_binary() {
 
 render_wireguard_config() {
   $SUDO install -d -m 0700 /etc/wireguard
-  if [ ! -f /etc/wireguard/poolctl-worker.key ]; then
+  if ! $SUDO test -f /etc/wireguard/poolctl-worker.key; then
     wg genkey | $SUDO tee /etc/wireguard/poolctl-worker.key >/dev/null
     $SUDO chmod 0600 /etc/wireguard/poolctl-worker.key
   fi

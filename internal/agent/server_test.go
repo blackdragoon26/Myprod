@@ -160,6 +160,9 @@ func TestGenericImageEndpointUpdatesAnyRegisteredAppAfterHealthyDeploy(t *testin
 	next := "traefik/whoami@sha256:" + strings.Repeat("b", 64)
 	runner := func(_ context.Context, args ...string) (string, error) {
 		if strings.Join(args, " ") == "job status -json sample-api" {
+			if err := store.SetAppDNS("sample-api", "ready", "verified during deploy"); err != nil {
+				return "", err
+			}
 			return `[{"Allocations":[{"ID":"alloc-new","EvalID":"eval-new","JobID":"sample-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
 		}
 		return "Job registration successful\nEvaluation ID: eval-new\n", nil
@@ -177,7 +180,7 @@ func TestGenericImageEndpointUpdatesAnyRegisteredAppAfterHealthyDeploy(t *testin
 		t.Fatal(err)
 	}
 	app, _ := cfg.FindApp("sample-api")
-	if app.Image != next || state.Apps[app.Name].Status != "deployed" {
+	if app.Image != next || state.Apps[app.Name].Status != "deployed" || state.Apps[app.Name].DNSMessage != "verified during deploy" {
 		t.Fatalf("app = %#v state = %#v", app, state.Apps[app.Name])
 	}
 	if validImmutableImageUpdate(next, "ghcr.io/other/repo@sha256:"+strings.Repeat("c", 64)) {

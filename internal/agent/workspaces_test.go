@@ -330,7 +330,7 @@ func TestLaptopPlacementAndDisconnect(t *testing.T) {
 	}
 	computeTicks(t, s, 2)
 	w, err = s.compute.read(w.ID)
-	if err != nil || w.Slot.Volume != "compute-laptop" || w.Runs[0].Phase != "running" || w.Message != errWorkerOffline.Error() || len(f.jobs) != 0 {
+	if err != nil || w.Slot.Volume != "compute-laptop" || w.Runs[0].Phase != "running" || !strings.Contains(w.Message, errWorkerOffline.Error()) || len(f.jobs) != 0 {
 		t.Fatal(w, err)
 	}
 }
@@ -540,5 +540,101 @@ func TestCancelUnsentJobWaitsForWorkerFence(t *testing.T) {
 	r = computeCall(t, s, "GET", path, ws.Token, "", 200).Workspace.Runs[0]
 	if r.Phase != "paused" || r.Exit != nil {
 		t.Fatalf("expected fenced command with unknown outcome: %+v", r)
+	}
+}
+
+func TestLostCleanupRetainsSlotUntilOperatorRetries(t *testing.T) {
+	s, f := computeTestServer(t)
+	ws := computeCall(t, s, "POST", "", "operator", `{"name":"cleanup"}`, 201)
+	path := "/" + ws.Workspace.ID
+	computeTicks(t, s, 1)
+	computeCall(t, s, "DELETE", path, ws.Token, "", 202)
+	computeTicks(t, s, 3)
+	w, err := s.compute.read(ws.Workspace.ID)
+	if err != nil || w.Cleanup == nil || w.Cleanup.Phase != "submitted" {
+		t.Fatal(w, err)
+	}
+	scrub := w.Cleanup.Job
+	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
+		switch path {
+		case jobPath(scrub) + workspaceQuery:
+			return json.Unmarshal([]byte(`{"Status":"dead"}`), out)
+		case jobPath(scrub) + "/allocations" + workspaceQuery + "&all=true":
+			return json.Unmarshal([]byte(`[{"JobID":"`+scrub+`","Namespace":"myprod-compute","ClientStatus":"lost"}]`), out)
+		default:
+			return f.request(ctx, method, path, body, out)
+		}
+	}
+	computeTicks(t, s, 1)
+	w, err = s.compute.read(ws.Workspace.ID)
+	if err != nil || w.Slot == nil || w.Cleanup == nil || w.Cleanup.Phase != "failed" {
+		t.Fatal(w, err)
+	}
+	computeCall(t, s, "DELETE", path, "operator", "", 202)
+	computeTicks(t, s, 3)
+	w, err = s.compute.read(ws.Workspace.ID)
+	if err != nil || w.Cleanup == nil || w.Cleanup.Job == scrub || w.Cleanup.Phase != "submitted" {
+		t.Fatal(w, err)
+	}
+}
+
+func TestDeadJobWithoutAllocationsNeedsWorkerProof(t *testing.T) {
+	s, _ := computeTestServer(t)
+	r := computeRun{ID: "run", Job: "compute-fixture", Phase: "stopping"}
+	s.compute.request = func(_ context.Context, _ string, path string, _ any, out any) error {
+		if strings.Contains(path, "/allocations?") {
+			return json.Unmarshal([]byte(`[]`), out)
+		}
+		return json.Unmarshal([]byte(`{"Status":"dead","Stop":true}`), out)
+	}
+	if err := s.observeComputeRun(context.Background(), &r); !errors.Is(err, errTerminationUnknown) || r.Phase != "stopping" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestPausedDispatchSkipsRetryAfterCapacityCheck(t *testing.T) {
+	s, f := computeTestServer(t)
+	ws := computeCall(t, s, "POST", "", "operator", `{"name":"retry"}`, 201)
+	path := "/" + ws.Workspace.ID
+	computeCall(t, s, "POST", path+"/runs", ws.Token, `{"id":"test","command":"true"}`, 202)
+	computeTicks(t, s, 1)
+	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
+		if method == "POST" {
+			return errors.New("submission unavailable")
+		}
+		return f.request(ctx, method, path, body, out)
+	}
+	computeTicks(t, s, 1)
+	s.compute.request = func(ctx context.Context, method, url string, body, out any) error {
+		if url == "/v1/nodes" {
+			computeCall(t, s, "POST", path+"/pause", ws.Token, "", 202)
+		}
+		return f.request(ctx, method, url, body, out)
+	}
+	computeTicks(t, s, 1)
+	record := computeCall(t, s, "GET", path, ws.Token, "", 200).Workspace
+	if !record.Runs[0].StopRequested || len(f.jobs) != 0 {
+		t.Fatal(record, f.jobs)
+	}
+}
+
+func TestRetriedDispatchDoesNotReportLauncherRejectionAsUserExit(t *testing.T) {
+	s, _ := computeTestServer(t)
+	s.compute.request = func(_ context.Context, _ string, path string, _ any, out any) error {
+		switch {
+		case strings.Contains(path, "/allocations?"):
+			return json.Unmarshal([]byte(`[{"ID":"alloc","JobID":"compute-fixture","Namespace":"myprod-compute","ClientStatus":"failed","TaskStates":{"compute":{"Events":[{"Type":"Terminated","ExitCode":125}]}}}]`), out)
+		case strings.Contains(path, "/logs/"):
+			return errors.New("worker logs unavailable")
+		default:
+			return json.Unmarshal([]byte(`{"Status":"dead"}`), out)
+		}
+	}
+	run := computeRun{Job: "compute-fixture", Phase: "submitted", Retried: true}
+	if err := s.observeComputeRun(context.Background(), &run); err != nil {
+		t.Fatal(err)
+	}
+	if run.Exit != nil || run.report(time.Now()).Action != "inspect_results" || !strings.Contains(run.Reason, "outcome unknown") {
+		t.Fatal(run)
 	}
 }

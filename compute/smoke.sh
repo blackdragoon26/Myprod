@@ -27,7 +27,9 @@ run() {
 run first 'set -eu; test "$(id -u)" = 65534; test ! -e /alloc; test ! -e /proc/1; echo "int main(void){return 0;}" > hello.c; cc hello.c -o hello; ./hello; echo saved > result'
 run first 'test -c /dev/null && echo ok >/dev/null && python3 -c "import subprocess; subprocess.run([\"true\"], stdout=subprocess.DEVNULL, check=True)" && touch .tmp && chmod 000 .'
 run first 'test "$(cat result)" = saved && ./hello'
-if run first 'echo duplicate' smoke-1; then exit 1; fi
+duplicate_exit=0
+run first 'echo duplicate' smoke-1 || duplicate_exit=$?
+test "$duplicate_exit" -eq 125
 transfer() {
   docker run --rm -i --network none --read-only --cap-drop ALL --cap-add SYS_CHROOT --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
     -v "$volume:/runtime/workspace" --entrypoint /usr/sbin/chroot "$image" --userspec=65534:65534 --groups=65534 /runtime /usr/bin/python3 -I -S /usr/local/lib/workspace-transfer.py "$@"

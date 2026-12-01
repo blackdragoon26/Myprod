@@ -11,8 +11,8 @@ import (
 )
 
 func ApplyControlPlaneBundle(node Node, localDir, remoteDir string) error {
-	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
-		return fmt.Errorf("control-plane node %q is missing SSH connection fields", node.Name)
+	if err := requireNodeSSH(node); err != nil {
+		return err
 	}
 	key, err := expandHome(node.SSHKey)
 	if err != nil {
@@ -193,8 +193,8 @@ func JoinWorker(cfg Config, workerName string, localDir string) error {
 }
 
 func DeployAppJob(node Node, app App, localJobPath, remoteDir string) error {
-	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
-		return fmt.Errorf("control-plane node %q is missing SSH connection fields", node.Name)
+	if err := requireNodeSSH(node); err != nil {
+		return err
 	}
 	if node.OverlayIP == "" {
 		return fmt.Errorf("control-plane node %q is missing overlay_ip", node.Name)
@@ -232,7 +232,10 @@ func findNode(cfg Config, name string) (Node, bool) {
 }
 
 func requireNodeSSH(node Node) error {
-	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
+	if node.SSHUser != "" && !validSSHUser(node.SSHUser) {
+		return fmt.Errorf("node %q has an invalid ssh_user", node.Name)
+	}
+	if node.PublicIP == "" || node.SSHUser == "" || node.SSHKey == "" {
 		return fmt.Errorf("node %q is missing SSH connection fields", node.Name)
 	}
 	return nil
@@ -302,9 +305,14 @@ PublicKey = %s
 AllowedIPs = %s/32
 PersistentKeepalive = 25
 WGPEER
-sudo wg set wg0 peer %s allowed-ips %s/32 persistent-keepalive 25
 sudo systemctl start wg-quick@wg0
-sudo bash -c 'wg syncconf wg0 <(wg-quick strip wg0)'`, worker.Name, worker.Name, workerPub, worker.OverlayIP, shellQuote(workerPub), worker.OverlayIP)
+sudo wg set wg0 peer %s allowed-ips %s/32 persistent-keepalive 25
+sudo bash -ec 'umask 077
+config=$(mktemp)
+trap "rm -f -- \"$config\"" EXIT
+wg-quick strip wg0 > "$config"
+test -s "$config"
+wg syncconf wg0 "$config"'`, worker.Name, worker.Name, workerPub, worker.OverlayIP, shellQuote(workerPub), worker.OverlayIP)
 }
 
 func controlRenderWorkerTLSCommand(control, worker Node, remoteDir string) string {
@@ -443,8 +451,8 @@ ping -c 3 -W 1 %s || true`, worker.Name, worker.Name, worker.OverlayIP, worker.O
 }
 
 func CheckControlPlaneStatus(node Node) error {
-	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
-		return fmt.Errorf("control-plane node %q is missing SSH connection fields", node.Name)
+	if err := requireNodeSSH(node); err != nil {
+		return err
 	}
 	if node.OverlayIP == "" {
 		return fmt.Errorf("control-plane node %q is missing overlay_ip", node.Name)

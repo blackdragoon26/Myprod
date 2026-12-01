@@ -26,9 +26,22 @@ type fakeCredentialNomad struct {
 func (f *fakeCredentialNomad) request(_ context.Context, method, path string, body, result any) error {
 	f.calls = append(f.calls, method+" "+path)
 	u, _ := url.Parse(path)
+	if method == "GET" && u.Path == "/v1/vars" {
+		var vars []nomadVariable
+		for path := range f.vars {
+			if strings.HasPrefix(path, u.Query().Get("prefix")) {
+				vars = append(vars, nomadVariable{Path: path})
+			}
+		}
+		*result.(*[]nomadVariable) = vars
+		return nil
+	}
 	if strings.HasPrefix(u.Path, "/v1/var/") {
 		key := strings.TrimPrefix(u.Path, "/v1/var/")
 		switch method {
+		case "DELETE":
+			delete(f.vars, key)
+			return nil
 		case "GET":
 			v, ok := f.vars[key]
 			if !ok {
@@ -204,6 +217,8 @@ func TestCredentialApplyCheckpointsAndRollback(t *testing.T) {
 		t.Run(strconv.FormatBool(fail), func(t *testing.T) {
 			s, f := credentialTestServer(t)
 			f.job = json.RawMessage(`{"ID":"credential-api","TaskGroups":[]}`)
+			old := runtimePath("credential-api", strings.Repeat("a", 32))
+			f.vars[old] = nomadVariable{Path: old}
 			w := credentialCall(s, "PUT", `{"values":{"API_KEY":"fixture-value"}}`, "", "operator")
 			if w.Code != 200 {
 				t.Fatal(w.Body.String())
@@ -247,12 +262,18 @@ func TestCredentialApplyCheckpointsAndRollback(t *testing.T) {
 				if !strings.Contains(strings.Join(f.calls, "\n"), "POST /v1/jobs") {
 					t.Fatal("previous job not restored")
 				}
+				if len(f.vars) != 2 {
+					t.Fatal("failed candidate retained after verified recovery")
+				}
 			} else {
 				if w.Code != 200 || d.Active == nil {
 					t.Fatal(w.Body.String())
 				}
 				if f.vars[runtimePath("credential-api", d.Active.ID)].Items["env_API_KEY"] != "fixture-value" {
 					t.Fatal("immutable version missing")
+				}
+				if _, retained := f.vars[old]; retained {
+					t.Fatal("obsolete credential version retained after verified activation")
 				}
 			}
 		})

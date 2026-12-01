@@ -354,11 +354,7 @@ func (s *server) deployAppImage(ctx context.Context, appName, image string) (out
 	if err != nil {
 		return out + "\nDeployment was submitted, but verification failed:\n" + statusOut, err
 	}
-	if err := s.store.SetAppImage(app.Name, image); err != nil {
-		return out, fmt.Errorf("persist deployed image: %w", err)
-	}
-	state.SetApp(app.Name, placement, "deployed")
-	if err := s.store.SaveState(state); err != nil {
+	if err := s.store.RecordAppDeployment(app.Name, placement, image); err != nil {
 		return out, err
 	}
 	return out + "\nVerified Nomad job status:\n" + statusOut, nil
@@ -786,8 +782,7 @@ func (s *server) runAction(ctx context.Context, action, name, value string) (res
 		if statusErr != nil {
 			return out + "\nDeployment was submitted, but verification failed:\n" + statusOut, statusErr
 		}
-		state.SetApp(app.Name, placement, "deployed")
-		if err := s.store.SaveState(state); err != nil {
+		if err := s.store.RecordAppDeployment(app.Name, placement, ""); err != nil {
 			return out, err
 		}
 		return out + "\nVerified Nomad job status:\n" + statusOut, nil

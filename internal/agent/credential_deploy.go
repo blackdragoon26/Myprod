@@ -192,6 +192,19 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		}
 		return dir.Sync()
 	}
+	// Called only after a successful candidate write, before submission or after verified recovery.
+	discardCandidate := func() error {
+		if items == nil {
+			return nil
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := s.secretRequest(cleanup, "DELETE", "/v1/var/"+runtimePath(app.Name, version.ID), nil, nil)
+		if errors.Is(err, errNomadMissing) {
+			return nil
+		}
+		return err
+	}
 	if items != nil {
 		path := runtimePath(app.Name, version.ID)
 		if err := s.secretRequest(ctx, "PUT", "/v1/var/"+path+"?cas=0", nomadVariable{Path: path, Items: items}, nil); err != nil {
@@ -202,10 +215,11 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		cleanupErr := discardCandidate()
 		if clearErr := clearGuard(); clearErr != nil {
 			return "", clearErr
 		}
-		return "", err
+		return "", errors.Join(err, cleanupErr)
 	}
 	// Once submission begins, verify or recover even if the initiating browser closes.
 	ctx, cancelDeployment := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -264,10 +278,11 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 				return "", errors.New("Credential reference recovery unverified; ordinary deployment blocked pending operator reconciliation")
 			}
 		}
+		cleanupErr := discardCandidate()
 		if err := clearGuard(); err != nil {
-			return "", err
+			return "", errors.Join(err, cleanupErr)
 		}
-		return "", errors.New("Credential deployment failed; previous workload state restored. Saved draft remains pending")
+		return "", errors.Join(errors.New("Credential deployment failed; previous workload state restored. Saved draft remains pending"), cleanupErr)
 	}
 	if err := s.store.MarkAppManagedCredentials(app.Name); err != nil {
 		return "", errors.New("Credentials applied and workload healthy, but compatibility marker could not be saved; operator attention required")
@@ -275,16 +290,19 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	if err := clearGuard(); err != nil {
 		return "", err
 	}
-	_, state, err = s.store.Load()
-	if err != nil {
-		return "", errors.New("Applied workload is healthy but status reload failed")
-	}
-	state.SetApp(app.Name, app.PreferNode, "deployed")
-	if err := s.store.SaveState(state); err != nil {
+	if err := s.store.RecordAppDeployment(app.Name, app.PreferNode, ""); err != nil {
 		return "", errors.New("Credentials applied and workload healthy, but application status could not be saved; refresh before retrying")
 	}
 	log.Printf("credential_audit action=apply app=%s version=%s rollback=%t", app.Name, version.ID, rollback)
-	return fmt.Sprintf("Applied credential version %s to %s. Healthy allocation verified; other apps were not changed.", version.ID, app.Name), nil
+	message := fmt.Sprintf("Applied credential version %s to %s. Healthy allocation verified; other apps were not changed.", version.ID, app.Name)
+	current, _, err := s.credentialDocument(ctx, app.Name)
+	if err != nil || !reflect.DeepEqual(current.Active, activated.Active) || !reflect.DeepEqual(current.Previous, activated.Previous) {
+		return message + " Could not verify the credential references for cleanup. Older versions were retained.", nil
+	}
+	if err := s.pruneRuntimeVersions(ctx, app.Name, current.Active, current.Previous); err != nil {
+		return message + " Cleanup of older credential versions is incomplete.", nil
+	}
+	return message, nil
 }
 
 // Prove a no-op restoration using the unchanged job index and the healthy

@@ -182,6 +182,34 @@ func (s Store) SetAppDNS(name, status, message string) error {
 	return s.replaceFile("state.yaml", []byte(formatState(state)))
 }
 
+// RecordAppDeployment commits verified placement against the latest DNS state.
+func (s Store) RecordAppDeployment(name, node, image string) error {
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
+	if err != nil {
+		return err
+	}
+	for i := range cfg.Apps {
+		if cfg.Apps[i].Name != name {
+			continue
+		}
+		state.SetApp(name, node, "deployed")
+		if image == "" {
+			return s.replaceFile("state.yaml", []byte(formatState(state)))
+		}
+		if !safeImageReference(image) {
+			return errors.New("invalid deployed image reference")
+		}
+		cfg.Apps[i].Image = image
+		return s.commitPair(formatConfig(cfg), formatState(state))
+	}
+	return fmt.Errorf("unknown app %q", name)
+}
+
 func (s Store) SetAppImage(name, image string) error {
 	lock, err := s.lock()
 	if err != nil {
@@ -307,7 +335,7 @@ func validateNewNode(cfg Config, node Node) error {
 	if node.PublicIP == "" {
 		return errors.New("missing public IP")
 	}
-	if !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") {
+	if !validSSHUser(node.SSHUser) {
 		return errors.New("supply a valid SSH account name")
 	}
 	if node.SSHKey == "" {
@@ -376,6 +404,8 @@ func validateApp(cfg Config, app App, existingName string) error {
 	return nil
 }
 
+func validSSHUser(user string) bool { return safeID(user) && !strings.HasPrefix(user, "-") }
+
 func validateAppEnv(env map[string]string) error {
 	if len(env) > 64 {
 		return errors.New("environment may contain at most 64 variables")
@@ -383,7 +413,7 @@ func validateAppEnv(env map[string]string) error {
 	total := 0
 	for key, value := range env {
 		if err := validateLiteralEnvironment(value); err != nil {
-			return err
+			return fmt.Errorf("environment variable %q: %w", key, err)
 		}
 		if !validEnvName(key) {
 			return fmt.Errorf("environment variable %q must use letters, numbers, and underscore and must not start with a number", key)

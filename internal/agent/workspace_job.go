@@ -56,6 +56,7 @@ func workspaceOperationJob(id, workspaceID string, slot computeSlot, image, scri
 	task := fields{
 		"Name":         "compute",
 		"Driver":       "docker",
+		"KillSignal":   "SIGTERM",
 		"User":         "0", // the trusted launcher drops to nobody before invoking the command
 		"Config":       driver,
 		"Resources":    fields{"CPU": slot.CPU, "MemoryMB": slot.MemoryMB},

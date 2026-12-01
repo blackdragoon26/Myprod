@@ -31,10 +31,11 @@
     if (busy || !agentConnected) return;
     busy = true; const current = generation;
     setActionBusy(true);
-    content.querySelectorAll("button,input,select,textarea").forEach((b) => { b.disabled = true; });
+    const enabled = content.querySelectorAll(":enabled");
+    enabled.forEach((b) => { b.disabled = true; });
     try { await operation(current); }
     catch (error) { if (current === generation) message.textContent = error.message; }
-    finally { busy = false; setActionBusy(false); if (current === generation) content.querySelectorAll("button,input,select,textarea").forEach((b) => { b.disabled = false; }); }
+    finally { busy = false; setActionBusy(false); if (current === generation) enabled.forEach((b) => { if (content.contains(b)) b.disabled = false; }); }
   }
   function stillOpen(current) { return dialog.open && generation === current; }
   async function loadConnections() {
