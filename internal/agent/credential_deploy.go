@@ -107,8 +107,16 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	}
 	var previousJob json.RawMessage
 	err = s.secretRequest(ctx, "GET", "/v1/job/"+app.Name, nil, &previousJob)
-	if err != nil && !errors.Is(err, errNomadMissing) {
+	var checkpointJob credentialJobIdentity
+	switch {
+	case errors.Is(err, errNomadMissing):
+		previousJob = nil
+	case err != nil:
 		return "", errors.New("Cannot checkpoint existing job; no deployment attempted")
+	default:
+		if json.Unmarshal(previousJob, &checkpointJob) != nil || checkpointJob.ID != app.Name || checkpointJob.JobModifyIndex == 0 {
+			return "", errors.New("Cannot verify existing job identity; no deployment attempted")
+		}
 	}
 	var items map[string]string
 	var version *credentialVersion
@@ -175,8 +183,17 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	if err != nil {
 		return "", errors.New("Cannot start credential deployment; check for an unfinished deployment")
 	}
-	if err := guard.Close(); err != nil {
-		return "", err
+	// Persist only identifiers so an operator can reconcile after an agent restart.
+	guardInfo := credentialDeploymentGuard{
+		CheckpointJobModifyIndex: checkpointJob.JobModifyIndex,
+		CandidateVersion:         version.ID,
+	}
+	guardErr := json.NewEncoder(guard).Encode(guardInfo)
+	if guardErr == nil {
+		guardErr = guard.Sync()
+	}
+	if err := errors.Join(guardErr, guard.Close()); err != nil {
+		return "", errors.New("Cannot persist credential deployment guard; no deployment attempted")
 	}
 	dir, err := os.Open(filepath.Dir(marker))
 	if err != nil {
@@ -224,16 +241,18 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	// Once submission begins, verify or recover even if the initiating browser closes.
 	ctx, cancelDeployment := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancelDeployment()
+	checkIndex := fmt.Sprintf("-check-index=%d", checkpointJob.JobModifyIndex)
+	out, submitErr := s.nomad(ctx, "job", "run", "-detach", checkIndex, temp+"/"+file.Path)
+	evalID, evalErr := submittedEvaluationID(out)
+	if submitErr != nil || evalErr != nil {
+		// Nomad checks the index before applying the write through Raft. A lost
+		// reply can leave an accepted write in flight, even if a read still shows
+		// the checkpoint. Retain the guard and candidate until reconciliation.
+		return "", errors.New("Nomad did not confirm credential deployment submission. Candidate credentials retained. Operator reconciliation required before deployment")
+	}
+	_, deployErr := s.verifyJobDeployment(ctx, app.Name, app.PreferNode, evalID)
 	checkpoint := d
 	pointerAttempted := false
-	out, deployErr := s.nomad(ctx, "job", "run", "-detach", temp+"/"+file.Path)
-	if deployErr == nil {
-		eval, e := submittedEvaluationID(out)
-		deployErr = e
-		if e == nil {
-			_, deployErr = s.verifyJobDeployment(ctx, app.Name, app.PreferNode, eval)
-		}
-	}
 	if deployErr == nil {
 		pointerAttempted = true
 		deployErr = s.writeCredentialRecord(ctx, draftPath(app.Name), index, activated)
@@ -242,21 +261,8 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		// A disconnected browser must not prevent recovery of the checkpointed job.
 		recovery, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if len(previousJob) > 0 {
-			var registered struct{ EvalID string }
-			e := s.secretRequest(recovery, "POST", "/v1/jobs", map[string]any{"Job": previousJob}, &registered)
-			if e == nil && s.healthyCheckpointUnchanged(recovery, app.Name, previousJob) {
-				// Re-registering an unchanged job can create no new allocations.
-			} else if e == nil && registered.EvalID != "" {
-				_, e = s.verifyJobDeployment(recovery, app.Name, "", registered.EvalID)
-			} else if e == nil {
-				e = errors.New("missing restore evaluation")
-			}
-			if e != nil {
-				return "", errors.New("Credential deployment failed; automatic job restoration could not be verified. Operator attention required")
-			}
-		} else if e := s.purgeExactAppJob(recovery, app.Name); e != nil {
-			return "", errors.New("Initial credential deployment failed and cleanup could not be verified. Operator attention required")
+		if err := s.restoreCredentialJob(recovery, app.Name, previousJob); err != nil {
+			return "", errors.New("Credential deployment failed and restoration could not be verified. Candidate credentials retained for operator reconciliation")
 		}
 		if pointerAttempted {
 			// Even if the first read still shows the checkpoint, advance its CAS
@@ -305,16 +311,63 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	return message, nil
 }
 
+type credentialDeploymentGuard struct {
+	CheckpointJobModifyIndex uint64 `json:"checkpointJobModifyIndex"`
+	CandidateVersion         string `json:"candidateVersion"`
+}
+
+type credentialJobIdentity struct {
+	ID             string
+	JobModifyIndex uint64
+	Version        *uint64
+	Stop           bool
+}
+
+// Called only after Nomad acknowledged the candidate registration. Verify
+// the restored job itself before its candidate variable can be removed.
+func (s *server) restoreCredentialJob(ctx context.Context, name string, previous json.RawMessage) error {
+	path := "/v1/job/" + name
+	if len(previous) == 0 {
+		if err := s.purgeExactAppJob(ctx, name); err != nil {
+			return err
+		}
+		var live credentialJobIdentity
+		if err := s.secretRequest(ctx, "GET", path, nil, &live); !errors.Is(err, errNomadMissing) {
+			return errors.New("job absence after purge could not be confirmed")
+		}
+		return nil
+	}
+	var registered struct {
+		EvalID         string
+		JobModifyIndex uint64
+	}
+	if err := s.secretRequest(ctx, "POST", "/v1/jobs", map[string]any{"Job": previous}, &registered); err != nil {
+		return err
+	}
+	// Re-registering an unchanged job can create no new allocations.
+	if s.healthyCheckpointUnchanged(ctx, name, previous) {
+		return nil
+	}
+	if registered.EvalID == "" || registered.JobModifyIndex == 0 {
+		return errors.New("missing restore registration evidence")
+	}
+	if _, err := s.verifyJobDeployment(ctx, name, "", registered.EvalID); err != nil {
+		return err
+	}
+	var live credentialJobIdentity
+	if err := s.secretRequest(ctx, "GET", path, nil, &live); err != nil {
+		return err
+	}
+	if live.ID != name || live.JobModifyIndex != registered.JobModifyIndex || live.Stop {
+		return errors.New("live job no longer matches the restored registration")
+	}
+	return nil
+}
+
 // Prove a no-op restoration using the unchanged job index and the healthy
 // allocation's job version. A healthy allocation from an older job is insufficient.
 func (s *server) healthyCheckpointUnchanged(ctx context.Context, name string, previous json.RawMessage) bool {
-	type jobIdentity struct {
-		ID             string
-		JobModifyIndex uint64
-		Version        *uint64
-		Stop           bool
-	}
-	var checkpoint, live jobIdentity
+	var checkpoint, live credentialJobIdentity
 	if json.Unmarshal(previous, &checkpoint) != nil || checkpoint.ID != name || checkpoint.JobModifyIndex == 0 || checkpoint.Version == nil || checkpoint.Stop {
 		return false
 	}

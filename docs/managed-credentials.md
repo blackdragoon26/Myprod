@@ -36,20 +36,28 @@ legacy secrets-file, and CI workflows remain unchanged.
    pending secret edits or rotated registry connections implicitly.
 8. **Restore previous credentials** explicitly deploys the current app
    configuration using its previous successfully applied managed version. It
-   does not roll back the image or other app configuration. On a failed apply,
-   the agent instead automatically restores the entire checkpointed job and
-   verifies its health. If recovery fails it reports operator attention needed.
+   does not roll back the image or other app configuration. If Nomad acknowledges
+   the candidate and a later step fails, the agent attempts to restore the
+   checkpointed job and verify its health.
    After successful activation, the agent verifies both version references and
    removes older runtime versions. The previous version remains available for
    rollback. An incomplete cleanup is reported separately from deployment health.
 
 An interrupted deployment can leave an app-specific guard file in the agent
-store named `.credential-deploy-<app>`. Ordinary deployment stays blocked
-across agent restarts. Before clearing the guard, checkpoint the store and
-verify the live job’s task credential version, healthy allocation, encrypted
-record’s active reference, and local managed-credentials setting agree. If
-they disagree, reconcile them first. A failed first deployment can instead
-have no job and no active version. Keep secret values out of diagnostics.
+store named `.credential-deploy-<app>`. It records the candidate version and
+the checkpoint's Nomad job modify index. An index of zero means the app had
+no registered job. If Nomad's reply is missing, the agent retains the candidate
+credentials and blocks subsequent deploys and app deletion across agent restarts.
+Nomad can still commit a registration after the caller loses its reply.
+
+Before clearing the guard, checkpoint the store and resolve the pending Nomad
+registration. Check the job history and evaluations for the recorded candidate.
+A read that still shows the old job or no job can occur while the registration
+is in flight. Once the registration is settled, reconcile the job's task
+credential version and allocation health with the encrypted record's active
+reference and the local managed-credentials setting. A failed first deployment
+can be reconciled to an absent job and no active version. Keep secret values
+out of diagnostics.
 
 Registry credentials are saved once and reusable until expired or revoked.
 Rotating a saved connection leaves running apps unchanged. Apply credentials
@@ -90,10 +98,12 @@ mount, and the old host file remains available for explicit rollback.
   use `Cache-Control: no-store`; forms clear values on close/sign-out. Credential
   forms are excluded from dashboard local-storage snapshots.
 - Audit logs record action, app/connection and version identifiers, never values.
-- Previous immutable variables are retained so old allocations can restart and
-  historical job rollback remains possible. They consume encrypted Nomad
-  storage. App deletion purges its Myprod-owned drafts and immutable versions
-  after stopping the workload. Registry token revocation remains at GitHub.
+- The active and immediately previous credential versions are retained. Use
+  **Restore previous credentials** for the previous version. To restore an
+  older application release, deploy its image with a retained credential bundle
+  or save and apply a new bundle. A historical Nomad job can reference a
+  pruned variable. App deletion purges its Myprod-owned draft and runtime
+  versions after stopping the workload. Revoke registry tokens at GitHub.
 - Back up Nomad state **and its encryption key material** using the existing
   server backup process. Encryption does not protect against a compromised
   Nomad server/root account. Do not copy decrypted variables into repository

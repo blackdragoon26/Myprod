@@ -80,8 +80,13 @@ func (f *fakeCredentialNomad) request(_ context.Context, method, path string, bo
 		return json.Unmarshal(f.job, result)
 	}
 	if u.Path == "/v1/jobs" && method == "POST" {
-		raw, _ := json.Marshal(map[string]string{"EvalID": "restore"})
-		return json.Unmarshal(raw, result)
+		var job map[string]any
+		if err := json.Unmarshal(body.(map[string]any)["Job"].(json.RawMessage), &job); err != nil {
+			return err
+		}
+		job["JobModifyIndex"] = 30
+		f.job, _ = json.Marshal(job)
+		return json.Unmarshal([]byte(`{"EvalID":"restore","JobModifyIndex":30}`), result)
 	}
 	return errors.New("unexpected fake Nomad request")
 }
@@ -213,30 +218,50 @@ func TestCredentialVersionReferencesAreIsolatedAndPreserveLegacy(t *testing.T) {
 	}
 }
 func TestCredentialApplyCheckpointsAndRollback(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(strconv.FormatBool(fail), func(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		failVerification  bool
+		restoreIndexDrift bool
+	}{
+		{name: "activate candidate"},
+		{name: "restore checkpoint", failVerification: true},
+		{name: "retain candidate without live restore", failVerification: true, restoreIndexDrift: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			s, f := credentialTestServer(t)
-			f.job = json.RawMessage(`{"ID":"credential-api","TaskGroups":[]}`)
+			f.job = json.RawMessage(`{"ID":"credential-api","JobModifyIndex":20,"Version":1,"TaskGroups":[]}`)
 			old := runtimePath("credential-api", strings.Repeat("a", 32))
 			f.vars[old] = nomadVariable{Path: old}
 			w := credentialCall(s, "PUT", `{"values":{"API_KEY":"fixture-value"}}`, "", "operator")
 			if w.Code != 200 {
 				t.Fatal(w.Body.String())
 			}
-			var jobText string
+			var jobText, candidatePath string
 			s.runNomad = func(_ context.Context, args ...string) (string, error) {
 				switch strings.Join(args[:min(2, len(args))], " ") {
 				case "node status":
 					return `[{"ID":"node-id","Name":"oracle-main","Version":"2.0.4","Status":"ready","SchedulingEligibility":"eligible"}]`, nil
 				case "job run":
+					if len(args) != 5 || args[3] != "-check-index=20" {
+						t.Fatalf("candidate did not use the saved job index: %v", args)
+					}
 					raw, _ := os.ReadFile(args[len(args)-1])
 					jobText = string(raw)
-					if fail {
-						return "SECRET SHOULD NOT LEAK", errors.New("SECRET SHOULD NOT LEAK")
+					for path := range f.vars {
+						if path != old && strings.HasPrefix(path, runtimePath("credential-api", "")) {
+							candidatePath = path
+						}
 					}
+					f.job = json.RawMessage(`{"ID":"credential-api","JobModifyIndex":25,"Version":2}`)
 					return "Evaluation ID: candidate", nil
 				case "job status":
-					if fail {
+					if tc.failVerification {
+						if !strings.Contains(string(f.job), `"JobModifyIndex":30`) {
+							return "SECRET SHOULD NOT LEAK", nil
+						}
+						if tc.restoreIndexDrift {
+							f.job = json.RawMessage(`{"ID":"credential-api","JobModifyIndex":35,"Version":3}`)
+						}
 						return `[{"Allocations":[{"EvalID":"restore","JobID":"credential-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
 					}
 					return `[{"Allocations":[{"EvalID":"candidate","JobID":"credential-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
@@ -255,15 +280,22 @@ func TestCredentialApplyCheckpointsAndRollback(t *testing.T) {
 				t.Fatal("rendered job contains secret")
 			}
 			d, _, _ := s.credentialDocument(context.Background(), "credential-api")
-			if fail {
+			if tc.failVerification {
 				if w.Code != 500 || d.Active != nil {
 					t.Fatal("failed apply activated draft")
 				}
 				if !strings.Contains(strings.Join(f.calls, "\n"), "POST /v1/jobs") {
 					t.Fatal("previous job not restored")
 				}
-				if len(f.vars) != 2 {
-					t.Fatal("failed candidate retained after verified recovery")
+				_, candidateRetained := f.vars[candidatePath]
+				_, oldRetained := f.vars[old]
+				_, guardErr := os.Stat(s.store.CredentialDeploymentMarker("credential-api"))
+				if tc.restoreIndexDrift {
+					if candidatePath == "" || !candidateRetained || !oldRetained || guardErr != nil {
+						t.Fatal("unverified restoration must retain credentials and the guard")
+					}
+				} else if candidatePath == "" || candidateRetained || !oldRetained || len(f.vars) != 2 || !errors.Is(guardErr, os.ErrNotExist) {
+					t.Fatal("verified recovery must delete only the failed candidate")
 				}
 			} else {
 				if w.Code != 200 || d.Active == nil {
@@ -411,6 +443,10 @@ func TestLostActivationReplyRecoversOrBlocksRender(t *testing.T) {
 				case "node status":
 					return `[{"Name":"oracle-main","Version":"2.0.4","Status":"ready","SchedulingEligibility":"eligible"}]`, nil
 				case "job run":
+					if len(args) != 5 || args[3] != "-check-index=0" {
+						t.Fatalf("first deployment was not create-only: %v", args)
+					}
+					f.job = json.RawMessage(`{"ID":"credential-api","JobModifyIndex":25,"Version":0}`)
 					return "Evaluation ID: candidate", nil
 				case "job status":
 					return `[{"Allocations":[{"EvalID":"candidate","JobID":"credential-api","NodeName":"oracle-main","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil
@@ -462,5 +498,72 @@ func TestUnchangedCheckpointRequiresMatchingHealthyVersion(t *testing.T) {
 		if got := s.healthyCheckpointUnchanged(context.Background(), "credential-api", checkpoint); got != (v == 4) {
 			t.Fatalf("accepted wrong version, version=%d", v)
 		}
+	}
+}
+
+func TestUnconfirmedCredentialRegistrationRetainsGuardAndCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		index        uint64
+		submitErr    error
+	}{
+		{name: "first deployment reply lost", submitErr: context.DeadlineExceeded},
+		{name: "existing deployment reply lost", index: 20, submitErr: context.DeadlineExceeded},
+		{name: "missing evaluation ID", index: 20, output: "Job registration successful"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := credentialTestServer(t)
+			const app = "credential-api"
+			if tc.index != 0 {
+				f.job, _ = json.Marshal(credentialJobIdentity{ID: app, JobModifyIndex: tc.index})
+			}
+			w := credentialCall(s, "PUT", `{"values":{"API_KEY":"fixture-value"}}`, "", "operator")
+			var saved response
+			if err := json.Unmarshal(w.Body.Bytes(), &saved); w.Code != 200 || err != nil || saved.Credentials == nil {
+				t.Fatal(w.Body.String())
+			}
+			s.runNomad = func(_ context.Context, args ...string) (string, error) {
+				switch strings.Join(args[:2], " ") {
+				case "node status":
+					return `[{"Name":"oracle-main","Version":"2.0.4","Status":"ready","SchedulingEligibility":"eligible"}]`, nil
+				case "job run":
+					if len(args) != 5 || args[3] != "-check-index="+strconv.FormatUint(tc.index, 10) {
+						t.Fatalf("unexpected job modify index: %v", args)
+					}
+					return tc.output, tc.submitErr
+				default:
+					t.Fatalf("unexpected Nomad operation before confirmed submission: %v", args)
+					return "", nil
+				}
+			}
+			w = credentialCall(s, "POST", `{"revision":"`+saved.Credentials.Revision+`"}`, "apply", "operator")
+			if w.Code != 500 || !strings.Contains(w.Body.String(), "Operator reconciliation required") {
+				t.Fatal(w.Body.String())
+			}
+			raw, err := os.ReadFile(s.store.CredentialDeploymentMarker(app))
+			var guard credentialDeploymentGuard
+			if err != nil || json.Unmarshal(raw, &guard) != nil || guard.CandidateVersion == "" || guard.CheckpointJobModifyIndex != tc.index || strings.Contains(string(raw), "fixture-value") {
+				t.Fatal("missing or invalid reconciliation guard", err)
+			}
+			if _, ok := f.vars[runtimePath(app, guard.CandidateVersion)]; !ok {
+				t.Fatal("unconfirmed candidate credentials were removed")
+			}
+			draft, _, err := s.credentialDocument(context.Background(), app)
+			if err != nil || draft.Active != nil {
+				t.Fatal("unconfirmed candidate changed the active credential reference", err)
+			}
+			for _, call := range f.calls {
+				if call == "POST /v1/jobs" || strings.HasPrefix(call, "DELETE ") {
+					t.Fatalf("unexpected recovery mutation: %s", call)
+				}
+			}
+			cfg, _, err := s.store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.renderAppJob(context.Background(), cfg, app); err == nil {
+				t.Fatal("render allowed before reconciliation")
+			}
+		})
 	}
 }
