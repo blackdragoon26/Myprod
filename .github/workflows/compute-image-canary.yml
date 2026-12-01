@@ -1,0 +1,55 @@
+name: Compute image canary
+on:
+  push:
+    branches: [ops/compute-image-canary]
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/blackdragoon26/myprod-compute
+jobs:
+  native-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Fetch reviewed tree
+        run: |
+          git init .
+          git fetch --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Build and run launcher smoke
+        run: |
+          test "$(uname -m)" = "$(case "$TARGET_ARCH" in arm64) echo aarch64 ;; amd64) echo x86_64 ;; esac)"
+          docker build --platform "linux/$TARGET_ARCH" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$IMAGE:$GITHUB_SHA-$TARGET_ARCH" compute/image
+          sh compute/smoke.sh "$IMAGE:$GITHUB_SHA-$TARGET_ARCH"
+      - name: Validate Nomad 2.0.4 registration
+        if: matrix.arch == 'arm64'
+        run: sh compute/nomad-smoke.sh
+      - name: Publish tested platform
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA-$TARGET_ARCH"
+  publish-index:
+    needs: native-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish two-platform index
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_SHA" "$IMAGE:$GITHUB_SHA-arm64" "$IMAGE:$GITHUB_SHA-amd64"
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" | tee "$GITHUB_STEP_SUMMARY"
