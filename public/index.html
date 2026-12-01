@@ -15,62 +15,58 @@
     :root,
     [data-theme="light"] {
       color-scheme: light;
-      --bg:            #f3f1ec;
-      --surface:       #fcfaf6;
-      --surface-2:     #eeebe4;
-      --surface-3:     #e7e2d8;
-      --border:        #ddd8ce;
-      --border-strong: #c8c1b5;
-      --text:          #24221e;
-      --text-muted:    #5e5950;
-      --text-subtle:   #696257;
-      --accent:        #8b4a29;
-      --accent-hover:  #713a20;
-      --accent-fg:     #fcfaf6;
-      --ink:           #292622;
-      --ink-fg:        #fcfaf6;
-      --ok:            #3d634a;
-      --ok-bg:         #e9efe7;
-      --ok-border:     #c4d3c1;
-      --warn:          #785314;
-      --warn-bg:       #f5ecd7;
-      --warn-border:   #ddc99d;
-      --bad:           #943f35;
-      --bad-bg:        #f5e7e2;
-      --bad-border:    #dfbfb7;
-      --shadow-sm:     0 1px 2px rgba(23, 21, 18, .04);
-      --shadow-md:     0 4px 12px rgba(23, 21, 18, .06);
+      --bg:            #f5f5f5;
+      --surface:       #ffffff;
+      --surface-2:     #f8f8f8;
+      --surface-3:     #ededed;
+      --border:        #e0e0e0;
+      --border-strong: #c6c6c6;
+      --text:          #171717;
+      --text-muted:    #535353;
+      --text-subtle:   #636363;
+      --accent:        #292929;
+      --accent-hover:  #121212;
+      --accent-fg:     #ffffff;
+      --ink:           #191919;
+      --ink-fg:        #ffffff;
+      --ok:            #1d6a45;
+      --ok-bg:         #eef6f0;
+      --ok-border:     #cce3d3;
+      --warn:          #805411;
+      --warn-bg:       #fbf3e2;
+      --warn-border:   #e9d5a8;
+      --bad:           #a33b3b;
+      --bad-bg:        #fbefef;
+      --bad-border:    #eccdcd;
       --radius-sm:     6px;
       --radius:        8px;
       --radius-lg:     8px;
     }
     [data-theme="dark"] {
       color-scheme: dark;
-      --bg:            #171614;
-      --surface:       #201e1b;
-      --surface-2:     #292623;
-      --surface-3:     #332f2a;
-      --border:        #39352f;
-      --border-strong: #564f45;
-      --text:          #eeeae1;
-      --text-muted:    #b7afa2;
-      --text-subtle:   #a69d8f;
-      --accent:        #d7a16e;
-      --accent-hover:  #e5b483;
-      --accent-fg:     #201b15;
-      --ink:           #eeeae1;
-      --ink-fg:        #201e1b;
-      --ok:            #a1bc9c;
-      --ok-bg:         #29352a;
-      --ok-border:     #415540;
-      --warn:          #e4b467;
-      --warn-bg:       #382e20;
-      --warn-border:   #5f4d30;
-      --bad:           #ee9688;
-      --bad-bg:        #3d2b28;
-      --bad-border:    #69433c;
-      --shadow-sm:     0 1px 2px rgba(0, 0, 0, .3);
-      --shadow-md:     0 4px 12px rgba(0, 0, 0, .35);
+      --bg:            #111111;
+      --surface:       #191919;
+      --surface-2:     #202020;
+      --surface-3:     #292929;
+      --border:        #303030;
+      --border-strong: #525252;
+      --text:          #f0f0f0;
+      --text-muted:    #b6b6b6;
+      --text-subtle:   #a0a0a0;
+      --accent:        #d8d8d8;
+      --accent-hover:  #f5f5f5;
+      --accent-fg:     #171717;
+      --ink:           #f0f0f0;
+      --ink-fg:        #191919;
+      --ok:            #8dd8ad;
+      --ok-bg:         #1d2e24;
+      --ok-border:     #365444;
+      --warn:          #efc275;
+      --warn-bg:       #352b1c;
+      --warn-border:   #5c4829;
+      --bad:           #f3a6a6;
+      --bad-bg:        #382323;
+      --bad-border:    #613b3b;
     }
 
     /* ---------- Base ---------- */
@@ -88,25 +84,28 @@
     }
     h1, h2, h3, p { margin: 0; }
     [hidden] { display: none !important; }
-    h1 { font-size: 22px; font-weight: 600; letter-spacing: 0; }
-    h2 { font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+    h1 { font-size: 26px; font-weight: 600; letter-spacing: 0; }
+    h2 { font-size: 15px; font-weight: 600; }
     h3 { font-size: 14px; font-weight: 600; }
     a { color: inherit; text-decoration: none; }
     a:hover { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
     .muted { color: var(--text-muted); }
+    .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 
     /* ---------- Layout ---------- */
-    main { max-width: 1280px; margin: 0 auto; padding: 24px; }
+    main { max-width: 1440px; margin: 0 auto; padding: 24px; }
     .shell {
       display: grid;
-      grid-template-columns: 62px minmax(0, 1fr);
+      grid-template-columns: 148px minmax(0, 1fr);
       gap: 20px;
     }
     .rail {
       position: sticky;
       top: 24px;
       height: calc(100vh - 48px);
+      overflow: auto;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -115,31 +114,24 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
     }
-    .rail-brand {
-      width: 44px; height: 44px;
-      display: grid; place-items: center;
-      background: var(--ink); color: var(--ink-fg);
-      border-radius: var(--radius-sm);
-      flex: none;
-      font-weight: 700;
-      margin-bottom: 4px;
-    }
     .rail-button {
-      width: 44px; height: 44px;
-      display: grid; place-items: center;
+      width: 100%; height: 40px;
+      display: flex; align-items: center;
+      gap: 9px;
       flex: none;
-      padding: 0;
+      padding: 0 9px;
       border: 1px solid transparent;
       background: transparent;
       color: var(--text-muted);
       border-radius: var(--radius-sm);
+      font-size: 13px;
       transition: background-color .15s ease, color .15s ease;
     }
     .rail-button:hover { background: var(--surface-2); color: var(--text); }
-    .rail-button.active { background: var(--surface-3); color: var(--text); }
+    .rail-button.active { background: var(--surface-3); color: var(--text); font-weight: 600; }
     .rail-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .rail-button svg { width: 18px; height: 18px; stroke-width: 2; }
-    .rail-faq { font-size: 12px; font-weight: 600; }
+    .rail-faq { font-weight: 500; }
     .rail-spacer { flex: 1; }
 
     .content { display: grid; gap: 16px; min-width: 0; }
@@ -150,8 +142,11 @@
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 16px;
       align-items: center;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
     }
-    .header-title p { color: var(--text-muted); margin-top: 4px; font-size: 13px; }
+    .header-title p { color: var(--text-muted); margin-top: 6px; font-size: 13px; }
+    .header-title p[data-source="cached"] { color: var(--warn); }
     .top-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; }
     .auth-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
     .recovery-controls { display: flex; align-items: center; gap: 8px; }
@@ -323,7 +318,7 @@
       min-width: 0;
     }
     .card-head {
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
       gap: 10px; margin-bottom: 14px;
     }
 
@@ -335,59 +330,14 @@
     .span-8 { grid-column: span 8; }
     .span-12 { grid-column: span 12; }
 
-    /* ---------- Hero ---------- */
-    .hero {
-      display: grid;
-      grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
-      gap: 16px;
-    }
-    .hero-main {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      display: flex; flex-direction: column; gap: 20px;
-    }
-    .hero-title { font-size: 28px; font-weight: 600; line-height: 1.15; letter-spacing: 0; max-width: 520px; text-transform: none; color: var(--text); }
-    .hero-subtitle { color: var(--text-muted); font-size: 14px; max-width: 520px; }
-    .ask-title { text-transform: none; color: var(--text); }
-    .summary-row {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-      margin-top: auto;
-    }
-    .summary-tile {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 12px;
-    }
-    .summary-tile .label { color: var(--text-muted); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; }
-    .summary-tile strong { display: block; margin-top: 6px; font-size: 18px; font-weight: 600; }
-
-    .assistant-panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-      display: flex; flex-direction: column; gap: 16px;
-    }
-    .assistant-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .assistant-head strong { font-size: 14px; font-weight: 600; }
-    .assistant-head p { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
-    .ask { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .ask-title { font-size: 18px; font-weight: 600; letter-spacing: 0; }
-    .ask p { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
-    .mic {
-      width: 44px; height: 44px;
-      display: grid; place-items: center;
-      border-radius: 50%;
-      background: color-mix(in oklab, var(--accent) 12%, transparent);
-      color: var(--accent);
-      flex-shrink: 0;
-    }
-    .mic svg { width: 20px; height: 20px; }
+    /* ---------- Overview ---------- */
+    .overview { display: grid; gap: 14px; }
+    .overview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .overview-head h2 { font-size: 19px; }
+    .overview-grid:has([data-pool-data][hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .table-wrap.health-table table { min-width: 0; }
+    .health-table td:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
     /* ---------- Pills ---------- */
@@ -413,16 +363,11 @@
     .pill.link { text-decoration: none; }
     .pill.link:hover { border-color: var(--border-strong); color: var(--text); }
 
-    /* ---------- Status tiles ---------- */
-    .status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-    .status-tile {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 12px;
-    }
-    .status-tile .label { color: var(--text-muted); font-size: 11px; text-transform: uppercase; font-weight: 500; letter-spacing: .04em; }
-    .status-tile strong { display: block; margin-top: 8px; font-size: 15px; font-weight: 600; }
+    /* ---------- Service status ---------- */
+    .status-list { margin: 0; }
+    .status-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 0; }
+    .status-row + .status-row { border-top: 1px solid var(--border); }
+    .status-row dd { margin: 0; color: var(--text-muted); font-size: 12px; }
 
     /* ---------- Tables ---------- */
     table { width: 100%; border-collapse: collapse; }
@@ -464,10 +409,6 @@
     .node-actions button { height: 30px; padding: 0 10px; font-size: 12px; }
 
     /* ---------- Resource telemetry ---------- */
-    .resource-grid { display: block; }
-    .resource-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px; min-width: 0; }
-    .resource-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-    .resource-metrics { display: grid; gap: 12px; }
     .resource-line { display: grid; gap: 6px; }
     .resource-copy { display: flex; justify-content: space-between; gap: 10px; color: var(--text-muted); font-size: 11px; }
     .resource-copy strong { color: var(--text); font-weight: 600; }
@@ -475,70 +416,92 @@
     .meter > span { display: block; height: 100%; width: 0; background: var(--ok); border-radius: inherit; }
     .meter > span.warn { background: var(--warn); }
     .meter > span.bad { background: var(--bad); }
-    .oracle-resource-shell { display: grid; gap: 14px; }
-    .oracle-pool-card {
-      width: 100%; height: auto; min-height: 292px;
-      display: grid; grid-template-columns: minmax(220px, .75fr) minmax(280px, 1.25fr);
-      align-items: center; justify-items: center; gap: 28px;
-      padding: 24px; text-align: left;
-      background: var(--surface-2); border-color: var(--border);
+    .pool-shell { display: grid; gap: 12px; }
+    .pool-switch {
+      width: 100%; height: auto; padding: 20px;
+      display: grid; grid-template-columns: 192px minmax(0, 1fr);
+      align-items: center; gap: 24px; text-align: left;
+      background: var(--surface-2);
     }
-    .oracle-pool-card:hover { border-color: var(--accent); background: var(--surface-2); }
-    .usage-ring {
-      --usage: 0;
-      --ring-color: var(--ok);
-      position: relative; width: 220px; height: 220px; flex: 0 0 auto;
+    .pool-switch:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .pool-ring {
+      position: relative; width: 192px; height: 192px;
       display: grid; place-items: center;
-      border-radius: 50%;
-      background: conic-gradient(var(--ring-color) calc(var(--usage) * 1%), var(--surface-3) 0);
-      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 60%, transparent);
+      border-radius: 50%; background: var(--ring-fill);
     }
-    .usage-ring::before {
-      content: ""; position: absolute; inset: 16px;
-      border-radius: inherit; background: var(--surface);
-      box-shadow: 0 0 0 1px var(--border), var(--shadow-sm);
+    .pool-ring::before { content: ""; position: absolute; inset: 10px; border-radius: inherit; background: var(--surface); }
+    .pool-ring-copy { position: relative; display: grid; justify-items: center; gap: 4px; }
+    .pool-ring-copy strong { font-size: 36px; line-height: 1; font-variant-numeric: tabular-nums; }
+    .pool-ring-copy span { font-size: 12px; color: var(--text-muted); }
+    .pool-summary { min-width: 0; display: grid; gap: 12px; }
+    .pool-roster { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+    .pool-node-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+    .pool-sprite-frame {
+      --vent-x: 66%;
+      --vent-y: 20%;
+      --sprite-phase: 0s;
+      position: relative; display: inline-grid; place-items: center; flex: none;
+      width: 48px; height: 48px;
     }
-    .usage-ring.warn { --ring-color: var(--warn); }
-    .usage-ring.bad { --ring-color: var(--bad); }
-    .usage-ring.compact { width: 164px; height: 164px; }
-    .usage-ring.compact::before { inset: 12px; }
-    .ring-content { position: relative; z-index: 1; display: grid; justify-items: center; gap: 1px; text-align: center; }
-    .ring-value { color: var(--text); font-size: 34px; font-weight: 650; line-height: 1; letter-spacing: -.04em; }
-    .usage-ring.compact .ring-value { font-size: 27px; }
-    .ring-label { color: var(--text-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-    .pool-copy { width: 100%; display: grid; gap: 14px; }
-    .pool-copy h3 { font-size: 19px; }
-    .pool-copy p { color: var(--text-muted); font-size: 13px; }
-    .pool-stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    .pool-stat {
-      display: grid; gap: 2px; padding: 10px 11px;
-      border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+    .pool-sprite-frame.worker { --vent-x: 74%; --vent-y: 28%; --sprite-phase: -2.3s; }
+    .pool-sprite-frame.vivobook { --vent-x: 70%; --vent-y: 46%; --sprite-phase: -4.8s; }
+    .pool-node-label .pool-sprite-frame { width: 36px; height: 36px; }
+    .pool-sprite { width: 100%; height: 100%; image-rendering: pixelated; }
+    .pool-sprite.is-ready {
+      animation: sprite-idle 2.8s steps(2, end) infinite alternate, sprite-buzz 8.4s steps(1, end) infinite;
+      animation-delay: var(--sprite-phase);
     }
-    .pool-stat span { color: var(--text-muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-    .pool-stat strong { color: var(--text); font-size: 14px; }
-    .pool-hint { color: var(--accent); font-size: 12px; font-weight: 600; }
-    .oracle-split-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .oracle-split-head button { height: 32px; }
-    .oracle-node-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-    .oracle-node-panel {
-      display: grid; gap: 16px; padding: 18px;
+    .pool-sprite.is-unavailable { filter: grayscale(1); opacity: .75; }
+    .pool-sprite-frame:has(.is-ready)::before,
+    .pool-sprite-frame:has(.is-ready)::after {
+      content: ""; position: absolute; left: var(--vent-x); top: var(--vent-y);
+      width: 3px; height: 3px; opacity: 0; pointer-events: none;
+    }
+    .pool-sprite-frame:has(.is-ready)::before {
+      background: var(--text-subtle); box-shadow: 4px 2px var(--text-muted);
+      animation: sprite-puff 4.2s steps(2, end) var(--sprite-phase) infinite;
+    }
+    .pool-sprite-frame:has(.is-ready)::after {
+      background: var(--ok); box-shadow: 4px -2px var(--ok);
+      animation: sprite-spark 8.4s steps(1, end) var(--sprite-phase) infinite;
+    }
+    @keyframes sprite-idle { from { translate: 0 1px; } to { translate: 0 -2px; } }
+    @keyframes sprite-buzz {
+      0%, 56%, 66%, 100% { transform: translateX(0); }
+      58%, 62% { transform: translateX(-1px); }
+      60%, 64% { transform: translateX(1px); }
+    }
+    @keyframes sprite-puff {
+      0%, 24% { opacity: 0; transform: translate(0, 0); }
+      28% { opacity: .58; transform: translate(2px, -3px); }
+      42% { opacity: .23; transform: translate(6px, -8px); }
+      52%, 100% { opacity: 0; transform: translate(9px, -12px); }
+    }
+    @keyframes sprite-spark {
+      0%, 58%, 65%, 100% { opacity: 0; transform: translate(0, 0); }
+      59% { opacity: .75; transform: translate(2px, -2px); }
+      62% { opacity: .35; transform: translate(7px, -6px); }
+    }
+    .pool-hint { color: var(--text-muted); font-size: 12px; }
+    .pool-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .pool-metric { display: grid; gap: 3px; min-width: 0; }
+    .pool-metric span { color: var(--text-muted); font-size: 11px; }
+    .pool-metric strong { font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .pool-split-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .pool-node-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; }
+    .pool-node-card {
+      display: grid; align-content: start; gap: 14px; padding: 14px; min-width: 0;
       background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
-      animation: oracle-node-in .22s ease-out both;
     }
-    .oracle-node-panel:nth-child(2) { animation-delay: .04s; }
-    @keyframes oracle-node-in {
-      from { opacity: 0; transform: translateY(6px) scale(.98); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    .node-visual { display: flex; align-items: center; gap: 18px; }
-    .node-visual-copy { min-width: 0; display: grid; gap: 6px; }
-    .node-visual-copy h3 { overflow-wrap: anywhere; font-size: 15px; }
-    .node-visual-copy .pill { justify-self: start; }
-    .node-visual-copy p { color: var(--text-muted); font-size: 12px; }
-    .node-stat-list { display: grid; gap: 8px; }
-    .node-stat-row { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 11px; }
-    .node-stat-row > span:first-child { color: var(--text-muted); }
-    .node-stat-row strong { font-weight: 600; }
+    .pool-node-head { display: flex; align-items: center; gap: 8px; }
+    .pool-node-head h3 { overflow-wrap: anywhere; }
+    .pool-node-head p { color: var(--text-muted); font-size: 12px; }
+    .pool-node-head .pill { margin-top: 4px; }
+    .pool-node-card .node-stat-list { display: grid; gap: 8px; }
+    .pool-node-card .backend-row { overflow-wrap: anywhere; }
+    .pool-node-card .backend-row a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+    .pool-reveal { animation: pool-reveal .22s ease-out both; }
+    @keyframes pool-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     .backend-reservations { display: grid; gap: 7px; padding-top: 13px; border-top: 1px solid var(--border); }
     .backend-reservations h4 { margin: 0; color: var(--text-muted); font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; }
     .backend-row {
@@ -574,8 +537,9 @@
       align-items: end;
       margin-top: 14px;
     }
-    .bar { height: 10%; border-radius: 4px 4px 2px 2px; background: color-mix(in oklab, var(--accent) 32%, transparent); min-height: 10px; transition: background-color .2s ease; }
-    .bar.hot { background: var(--accent); }
+    .latency-value { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .bar { border-radius: 2px 2px 0 0; background: var(--border-strong); transition: background-color .2s ease; }
+    .bar.latest { background: var(--text); }
 
     .empty { padding: 18px; color: var(--text-muted); text-align: center; font-size: 13px; }
     .site-footer {
@@ -601,16 +565,17 @@
         overflow-x: auto;
       }
       .rail-spacer { display: none; }
-      header, .hero { grid-template-columns: 1fr; }
+      .rail-button { width: auto; }
+      header { grid-template-columns: 1fr; }
       .span-4, .span-5, .span-7, .span-8, .span-12 { grid-column: span 12; }
-      .summary-row, .status-grid { grid-template-columns: 1fr 1fr; }
-      .oracle-pool-card { grid-template-columns: 1fr; text-align: center; }
-      .pool-copy { justify-items: center; }
-      .pool-stat-grid { width: 100%; }
+      .top-actions { justify-content: flex-start; }
+    }
+    @media (max-width: 720px) {
+      .overview-grid, .overview-grid:has([data-pool-data][hidden]) { grid-template-columns: 1fr; }
     }
     @media (max-width: 560px) {
       main { padding: 10px; }
-      .shell, .content, .grid, .hero { gap: 10px; }
+      .shell, .content, .grid, .overview-grid { gap: 10px; }
       .rail { padding: 6px; }
       header { gap: 10px; }
       .top-actions { display: grid; grid-template-columns: 1fr auto; }
@@ -618,60 +583,84 @@
       .auth-controls input, .recovery-controls { width: 100%; }
       .recovery-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-column: 1 / -1; }
       .auth-result { grid-column: 1 / -1; }
-      .summary-row, .status-grid, .resource-grid, .form-grid { grid-template-columns: 1fr; }
-	  .oracle-node-grid, .pool-stat-grid { grid-template-columns: 1fr; }
-	  .oracle-pool-card { padding: 18px 12px; }
-	  .node-visual { flex-direction: column; text-align: center; }
+      .form-grid { grid-template-columns: 1fr; }
+      .pool-switch { grid-template-columns: 1fr; justify-items: center; gap: 16px; padding: 14px; }
+      .pool-ring { width: 172px; height: 172px; }
+      .pool-summary { width: 100%; }
+      .pool-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .rail-label { display: none; }
+      .rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+      .rail-button { justify-content: center; padding: 0; }
 	  .token-mint, .token-secret-row { grid-template-columns: 1fr; }
       .field.wide { grid-column: auto; }
-      .card, .hero-main, .assistant-panel { padding: 14px; }
+      .card { padding: 14px; }
       .node-card { grid-template-columns: 1fr; }
       .node-actions { justify-content: flex-start; }
     }
-    @media (max-width: 375px) {
-      .rail { gap: 4px; }
-      .rail-brand { display: none; }
-    }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; }
+      .pool-sprite.is-ready, .pool-sprite-frame::before, .pool-sprite-frame::after,
+      .pool-reveal, button.is-loading::before { animation: none !important; }
     }
-    #compute-panel .card-head { align-items:center; flex-wrap:wrap; }
-    #compute-panel .card-head h2 { color:var(--text); font-size:18px; text-transform:none; letter-spacing:0; }
-    .compute-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(230px,2fr); gap:18px; margin-top:16px; }
-    #compute-create,.compute-actions,.compute-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-    #compute-create select { background:var(--surface); color:var(--text); border:1px solid var(--border-strong); border-radius:6px; padding:7px; }
-    .compute-row,.compute-feed { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px; margin-top:8px; overflow-wrap:anywhere; }
-    .compute-row small { display:block; color:var(--text-muted); margin:5px 0 10px; }
-    .compute-actions button { font-size:12px; padding:4px 8px; }
-    #compute-feed { max-height:320px; overflow:auto; padding-left:0; list-style:none; }
-    #compute-feed li { padding:7px 0; border-bottom:1px solid var(--border); }
-    #compute-feed time { display:block; color:var(--text-muted); font-size:11px; }
-    #compute-result { white-space:pre-wrap; max-height:300px; overflow:auto; }
-    @media(max-width:760px){.compute-grid{grid-template-columns:1fr}}
+    #compute-panel .card-head a { align-self: center; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+    #compute-create { display: grid; grid-template-columns: minmax(0, 240px) 130px auto; align-items: end; justify-content: start; gap: 10px; }
+    #compute-create label { min-width: 0; display: grid; gap: 5px; color: var(--text-muted); font-size: 12px; }
+    #compute-create input, #compute-create select { width: 100%; font-size: 14px; }
+    #compute-create button { justify-content: center; font-weight: 600; }
+    .compute-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; margin-top: 14px; }
+    .compute-column { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+    .compute-column h3 { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .compute-row, .compute-event { padding: 12px 14px; overflow-wrap: anywhere; }
+    .compute-row + .compute-row, .compute-event + .compute-event { border-top: 1px solid var(--border); }
+    .compute-title, .compute-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .compute-meta { display: block; color: var(--text-muted); margin: 5px 0 10px; }
+    .compute-actions button { height: 30px; font-size: 12px; padding: 0 8px; }
+    .compute-empty { margin: 0; padding: 12px 14px; color: var(--text-muted); }
+    #compute-feed { margin: 0; max-height: 270px; overflow: auto; padding: 0; list-style: none; }
+    #compute-feed time { display: block; color: var(--text-muted); font-size: 11px; }
+    .compute-runs { margin-top: 14px; }
+    .compute-runs .table-wrap { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .compute-runs h3 { margin-bottom: 6px; }
+    .compute-runs td { overflow-wrap: anywhere; }
+    .compute-runs button { height: 30px; }
+    #compute-result { min-height: 0; max-height: 300px; margin-top: 12px; }
+    #compute-token { padding: 18px; }
+    #compute-secret { display: block; width: 100%; min-height: 80px; margin: 10px 0; color: var(--text); background: var(--surface-2); }
+    @media (max-width: 760px) {
+      .compute-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      #compute-create { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); justify-content: stretch; }
+      #compute-create button { grid-column: 1 / -1; justify-self: start; }
+    }
   </style>
 </head>
 <body>
   <main>
     <div class="shell">
       <nav class="rail" aria-label="Dashboard sections">
-        <div class="rail-brand" title="Myprod">M</div>
         <a class="rail-button active" href="#overview" title="Overview" aria-label="Overview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span class="rail-label">Overview</span>
         </a>
-        <a class="rail-button" href="#nodes" title="Nodes" aria-label="Nodes">
+        <a class="rail-button" href="#nodes" data-pool-data hidden title="Nodes" aria-label="Nodes">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>
+          <span class="rail-label">Nodes</span>
         </a>
-        <a class="rail-button" href="#apps" title="Apps" aria-label="Apps">
+        <a class="rail-button" href="#apps" data-pool-data hidden title="Apps" aria-label="Apps">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 12l9 4 9-4"/><path d="M3 17l9 4 9-4"/></svg>
+          <span class="rail-label">Apps</span>
         </a>
-        <a class="rail-button" href="#actions" title="Actions" aria-label="Actions">
+        <a class="rail-button" href="#actions" data-pool-data hidden title="Actions" aria-label="Actions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          <span class="rail-label">Actions</span>
         </a>
         <div class="rail-spacer"></div>
         <a class="rail-button rail-faq" id="faq-open" href="https://github.com/blackdragoon26/Myprod/blob/main/docs/operator-faq.md" title="Operator FAQ">FAQ</a>
         <button class="rail-button" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">
           <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
           <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="display:none"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+          <span class="rail-label">Theme</span>
         </button>
       </nav>
 
@@ -679,7 +668,7 @@
         <header>
           <div class="header-title">
             <h1>Myprod Control</h1>
-            <p>Hosted control surface for Oracle, DigitalOcean, Nomad, and Traefik. <span id="last-updated">Awaiting live data</span></p>
+            <p id="last-updated" role="status">Checking pool data…</p>
           </div>
           <div class="top-actions">
             <div class="auth-controls">
@@ -701,99 +690,87 @@
           </div>
         </header>
 
-        <section id="overview" class="hero">
-          <div class="hero-main">
-            <div>
-              <div id="agent-state" class="pill warn">agent locked</div>
-              <h2 class="hero-title" style="margin-top:14px">Personal compute pool</h2>
-              <p class="hero-subtitle" style="margin-top:8px">Run backend services across the Oracle control plane and temporary worker VPS capacity without leaving the hosted dashboard.</p>
-            </div>
-            <div class="summary-row">
-              <div class="summary-tile"><span class="label">Public API</span><strong id="overall">checking</strong></div>
-              <div class="summary-tile"><span class="label">Control</span><strong id="control-summary">checking</strong></div>
-              <div class="summary-tile"><span class="label">Workers</span><strong id="worker-summary">checking</strong></div>
-            </div>
-          </div>
+        <section id="overview" class="overview" aria-labelledby="overview-title">
+          <div class="overview-head"><h2 id="overview-title">Pool overview</h2></div>
+          <div class="overview-grid">
+            <section class="card" data-pool-data hidden>
+              <div class="card-head">
+                <h2>System services</h2>
+                <button data-action="control-status" disabled>Check status</button>
+              </div>
+              <dl class="status-list">
+                <div class="status-row"><dt>Nomad</dt><dd id="nomad-state">Locked</dd></div>
+                <div class="status-row"><dt>Traefik</dt><dd id="traefik-state">Locked</dd></div>
+                <div class="status-row"><dt>WireGuard</dt><dd id="wireguard-state">Locked</dd></div>
+              </dl>
+            </section>
 
-          <div class="assistant-panel">
-            <div class="assistant-head">
-              <div>
-                <strong>Operator console</strong>
-                <p>Email OTP sessions are short-lived. Recovery tokens stay in this browser.</p>
+            <section class="card">
+              <div class="card-head"><h2>Endpoint health</h2></div>
+              <div class="table-wrap health-table"><table>
+                <thead><tr><th>Route</th><th>Status</th><th>Latency</th></tr></thead>
+                <tbody id="health">
+                  <tr><td colspan="3" class="muted">Checking Oracle ingress…</td></tr>
+                </tbody>
+              </table></div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>Smoke-check latency</h2>
+                <span id="latency-latest" class="latency-value">Awaiting samples</span>
               </div>
-              <span id="status-capability" class="pill warn">locked</span>
-            </div>
-            <div class="ask">
-              <div>
-                <div class="ask-title">Need pool state?</div>
-                <p>Sign in with your invited email to load live nodes, apps, system status, and actions.</p>
+              <div id="traffic-chart" class="mini-chart" role="img" aria-label="Recent mean HTTP and HTTPS smoke-check latency">
+                <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+                <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+                <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
               </div>
-              <div class="mic" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4.09 12.97a1 1 0 00.78 1.63H11l-2 7.4L19.91 11.03a1 1 0 00-.78-1.63H13l2-7.4z"/></svg>
-              </div>
-            </div>
-            <div class="actions">
-              <button class="accent" data-action="control-status" disabled>Control status</button>
-            </div>
+            </section>
           </div>
         </section>
 
         <div class="grid">
-          <section class="span-4 card">
-            <div class="card-head"><h2>System Status</h2></div>
-            <div class="status-grid">
-              <div class="status-tile"><span class="label">Nomad</span><strong id="nomad-state">locked</strong></div>
-              <div class="status-tile"><span class="label">Traefik</span><strong id="traefik-state">locked</strong></div>
-              <div class="status-tile"><span class="label">WireGuard</span><strong id="wireguard-state">locked</strong></div>
-            </div>
-          </section>
-
-          <section class="span-4 card">
-            <div class="card-head"><h2>Endpoint Health</h2></div>
-            <div class="table-wrap"><table>
-              <thead><tr><th>Route</th><th>Status</th><th>Latency</th></tr></thead>
-              <tbody id="health">
-                <tr><td colspan="3" class="muted">Checking Oracle ingress...</td></tr>
-              </tbody>
-            </table></div>
-          </section>
-
-          <section class="span-4 card">
+          <section id="resources" class="span-12 card" data-pool-data hidden>
             <div class="card-head">
-              <h2>Traffic Shape</h2>
-              <span class="pill plain muted">Smoke latency</span>
+              <h2>Compute pool</h2>
             </div>
-            <div id="traffic-chart" class="mini-chart" aria-label="Recent smoke-check latency">
-              <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-              <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-              <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-            </div>
-          </section>
-
-          <section id="resources" class="span-12 card">
-            <div class="card-head">
-              <h2>Resource Utilization</h2>
-              <span id="resource-mode" class="pill plain muted">Live Nomad client stats</span>
-            </div>
-            <div id="resource-grid" class="resource-grid">
-              <div class="empty">Sign in to load node resources.</div>
-            </div>
+            <div id="resource-grid"></div>
           </section>
 
           <section id="compute-panel" class="span-12 card" hidden>
-            <div class="card-head"><h2>Compute workspaces</h2><div class="actions"><a href="/compute-agent.txt">Agent instructions</a><button type="button" id="compute-refresh">Refresh</button></div></div>
-            <form id="compute-create"><label>Workspace name <input name="workspace" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="arm-build"></label> <label>Architecture <select name="architecture"><option>arm64</option></select></label><button>Reserve workspace</button></form>
-            <div id="compute-workers" class="compute-actions" style="margin-top:12px"></div><div class="compute-grid"><div><h3 id="compute-count">Reservations</h3><div id="compute-list"></div></div>
-              <section class="compute-feed"><h3>Recent activity</h3><ol id="compute-feed"></ol></section></div>
-            <dialog id="compute-token"><h3>Workspace access</h3><p>Copy the workspace ID and token for your agent.</p><textarea readonly id="compute-secret" aria-label="Workspace credentials"></textarea><form method="dialog"><button>Done</button></form></dialog>
-            <pre id="compute-result" role="status"></pre>
+            <div class="card-head">
+              <h2>Compute workspaces</h2>
+              <div class="actions"><a href="/compute-agent.txt">Agent instructions</a><button type="button" id="compute-refresh">Refresh</button></div>
+            </div>
+            <form id="compute-create">
+              <label>Workspace name <input name="workspace" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="arm-build"></label>
+              <label>Architecture <select name="architecture"><option>arm64</option></select></label>
+              <button type="submit" class="primary" disabled>Reserve workspace</button>
+            </form>
+            <p id="compute-message" class="muted" role="status" hidden></p>
+            <section class="compute-runs" aria-labelledby="compute-runs-title">
+              <h3 id="compute-runs-title">Agent runs</h3>
+              <div class="table-wrap"><table>
+                <thead><tr><th>Requester</th><th>Workspace</th><th>Worker</th><th>Run</th><th>Status</th><th>Output</th></tr></thead>
+                <tbody id="compute-runs"><tr><td colspan="6" class="muted">Loading runs…</td></tr></tbody>
+              </table></div>
+            </section>
+            <div class="compute-grid">
+              <section class="compute-column"><h3 id="compute-count">Reservations</h3><div id="compute-list"></div></section>
+              <section class="compute-column"><h3>Recent activity</h3><ol id="compute-feed"></ol></section>
+            </div>
+            <dialog id="compute-token">
+              <h3>Workspace access</h3><p>Copy the workspace ID and token for your agent.</p>
+              <textarea readonly id="compute-secret" aria-label="Workspace credentials"></textarea>
+              <form method="dialog"><button>Done</button></form>
+            </dialog>
+            <pre id="compute-result" role="status" tabindex="-1" hidden></pre>
           </section>
 
-          <section id="apps" class="span-12 card">
+          <section id="apps" class="span-12 card" data-pool-data hidden>
             <div class="card-head">
               <h2>Managed Apps</h2>
               <div class="actions">
-                <span id="deploy-capability" class="pill warn">locked</span>
                 <button id="registry-connections" type="button" hidden disabled>Registry connections</button>
                 <button id="add-app" type="button" disabled>Add application</button>
               </div>
@@ -816,29 +793,28 @@
             </div>
           </section>
 
-          <section id="nodes" class="span-5 card">
+          <section id="nodes" class="span-5 card" data-pool-data hidden>
             <div class="card-head">
               <h2>Nodes</h2>
-              <span id="node-capability" class="pill warn">locked</span>
             </div>
             <div id="node-list" class="node-cards">
               <div class="empty">Sign in to load live nodes.</div>
             </div>
           </section>
 
-          <section id="actions" class="span-7 card">
+          <section id="actions" class="span-7 card" data-pool-data hidden>
             <div class="card-head"><h2>Node Actions</h2></div>
             <div id="node-actions" class="node-cards">
               <div class="empty">Sign in to load node controls.</div>
             </div>
           </section>
 
-          <section class="span-12 card">
+          <section class="span-12 card" id="agent-output-panel" hidden>
             <div class="card-head">
               <h2>Agent Output</h2>
               <button id="copy-output">Copy</button>
             </div>
-            <pre id="output">Sign in with your invited email to enable hosted operations. Recovery token remains available.</pre>
+            <pre id="output">No operation output yet.</pre>
           </section>
         </div>
         <footer class="site-footer">
@@ -1036,7 +1012,7 @@
         </details>
         <details>
           <summary>What does Resource Utilization show?</summary>
-          <div class="faq-answer"><p>The combined Oracle circle summarizes live CPU, memory, and root-disk utilization across reporting Oracle nodes. Click it to split the view into one circle per node. Each node then lists its managed backends and their Nomad CPU and memory reservations; those reservation values are scheduler capacity promised to an app, not its current process usage.</p></div>
+          <div class="faq-answer"><p>The compute pool ring shows readiness across the Oracle machines and Vivobook. Open it to inspect each machine’s telemetry, managed backends and workspace reservations. Reserved CPU and memory show what the scheduler set aside for a workload.</p></div>
         </details>
         <details>
           <summary>What can node actions change?</summary>
@@ -1115,7 +1091,6 @@
 
     /* ---------- Live pool controls ---------- */
     const health = document.getElementById("health");
-    const overall = document.getElementById("overall");
     const refresh = document.getElementById("refresh");
     const tokenInput = document.getElementById("token");
     const saveToken = document.getElementById("save-token");
@@ -1139,7 +1114,6 @@
     const authResult = document.getElementById("auth-result");
     const output = document.getElementById("output");
     const copyOutput = document.getElementById("copy-output");
-    const agentState = document.getElementById("agent-state");
     const appsBody = document.getElementById("apps-body");
     const addApp = document.getElementById("add-app");
     const appDialog = document.getElementById("app-dialog");
@@ -1167,15 +1141,15 @@
     const tokenMessage = document.getElementById("token-message");
     const reservationsBody = document.getElementById("reservations-body");
     const resourceGrid = document.getElementById("resource-grid");
-    const resourceMode = document.getElementById("resource-mode");
     const nodeList = document.getElementById("node-list");
     const nodeActions = document.getElementById("node-actions");
     const nomadState = document.getElementById("nomad-state");
     const traefikState = document.getElementById("traefik-state");
     const wireguardState = document.getElementById("wireguard-state");
     const lastUpdated = document.getElementById("last-updated");
-    const controlSummary = document.getElementById("control-summary");
-    const workerSummary = document.getElementById("worker-summary");
+    const poolDataSections = document.querySelectorAll("[data-pool-data]");
+    const agentOutputPanel = document.getElementById("agent-output-panel");
+    const latencyLatest = document.getElementById("latency-latest");
     const trafficBars = [...document.querySelectorAll("#traffic-chart .bar")];
     const confirmationDialog = document.getElementById("confirmation-dialog");
     const confirmationTitle = document.getElementById("confirmation-title");
@@ -1195,6 +1169,8 @@
     let latestDNS = {};
     let latestCapabilities = {};
     let latestResources = [];
+    let latestCompute = null;
+    let accessGeneration = 0;
     let resourceChartExpanded = false;
     let latencyHistory = [];
     let editingAppName = "";
@@ -1412,7 +1388,7 @@
           refreshAgent({ silent: true });
         });
         syncAuthControls();
-        setAuthResult(window.Clerk.isSignedIn ? "Checking session…" : "Sign in required");
+        setAuthResult(window.Clerk.isSignedIn ? "Checking session…" : "");
       } catch (error) {
         clerkReady = false;
         recoveryVisible = true;
@@ -1505,6 +1481,7 @@
 
     function setAuthResult(message, tone = "") {
       authResult.textContent = message;
+      authResult.hidden = !message;
       authResult.className = `auth-result ${tone}`.trim();
     }
 
@@ -1550,8 +1527,13 @@
       </div>`;
     }
 
+    function hasPoolTelemetry(resource) {
+      return resource && !resource.error && resource.status === "ready" &&
+        Boolean(resource.memoryTotalBytes || resource.diskTotalBytes || resource.uptimeSeconds);
+    }
+
     function resourceSummary(resources) {
-      const available = resources.filter((resource) => !resource.error);
+      const available = resources.filter(hasPoolTelemetry);
       const average = (key) => available.length
         ? available.reduce((sum, resource) => sum + boundedPercent(resource[key]), 0) / available.length
         : 0;
@@ -1570,17 +1552,9 @@
       return {
         available: available.length,
         cpuPercent, memoryPercent, diskPercent,
-        overallPercent: (cpuPercent + memoryPercent + diskPercent) / 3,
         memoryUsedBytes: memory.used, memoryTotalBytes: memory.total,
         diskUsedBytes: disk.used, diskTotalBytes: disk.total
       };
-    }
-
-    function ringMarkup(percent, label, compact = false) {
-      const value = boundedPercent(percent);
-      return `<div class="usage-ring ${compact ? "compact" : ""} ${meterTone(value)}" style="--usage:${value.toFixed(1)}" role="meter" aria-label="${escapeHTML(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value.toFixed(1)}">
-        <div class="ring-content"><strong class="ring-value">${value.toFixed(0)}%</strong><span class="ring-label">${escapeHTML(label)}</span></div>
-      </div>`;
     }
 
     function backendReservations(nodeName) {
@@ -1596,75 +1570,154 @@
       </div>`).join("");
     }
 
-    function nodeResourcePanel(resource) {
-      if (resource.error) {
-        return `<article class="oracle-node-panel"><div class="resource-head"><h3>${escapeHTML(resource.name || "Oracle node")}</h3>${statePill("unavailable")}</div><p class="muted">${escapeHTML(resource.error)}</p></article>`;
+    function poolNodes() {
+      const hosts = new Map();
+      const entry = (name) => {
+        if (!hosts.has(name)) hosts.set(name, { name });
+        return hosts.get(name);
+      };
+      for (const node of latestConfig.Nodes || []) {
+        if (node.Name) entry(node.Name).config = node;
       }
-      const summary = resourceSummary([resource]);
-      return `<article class="oracle-node-panel">
-        <div class="node-visual">
-          ${ringMarkup(summary.overallPercent, "overall", true)}
-          <div class="node-visual-copy"><h3>${escapeHTML(resource.name)}</h3>${statePill(resource.status || "unknown")}<p>Live host usage across CPU, memory, and root disk.</p></div>
+      for (const resource of latestResources) {
+        if (resource.name) entry(resource.name).resource = resource;
+      }
+      for (const worker of latestCompute?.workers || []) {
+        if (worker.node) entry(worker.node).worker = worker;
+      }
+      const isVivobook = (name) => name === "cachyos-compute" || name === "vivobook";
+      if (![...hosts.keys()].some(isVivobook)) entry("cachyos-compute").planned = true;
+
+      return [...hosts.values()].map((node) => {
+        const vivobook = isVivobook(node.name);
+        const control = node.config?.Role === "control-plane" || node.name === "oracle-main";
+        return {
+          ...node,
+          label: vivobook ? "Vivobook" : node.name,
+          description: [vivobook ? "AMD64 guest" : control ? "Control plane" : "Worker", vivobook ? node.name : node.worker?.architecture].filter(Boolean).join(" · "),
+          sprite: vivobook ? "vivobook" : control ? "control" : "worker",
+          status: node.planned ? "Planned" : node.worker?.status || node.resource?.status || "Unknown"
+        };
+      }).sort((left, right) => {
+        if (left.sprite === right.sprite) return left.name.localeCompare(right.name);
+        const order = {control: 0, worker: 1, vivobook: 2};
+        return order[left.sprite] - order[right.sprite];
+      });
+    }
+
+    function nodeTone(status) {
+      if (status === "ready") return "ok";
+      if (["offline", "disconnected", "down", "unavailable"].includes(status)) return "bad";
+      if (["ineligible", "draining"].includes(status)) return "warn";
+      return "plain";
+    }
+
+    function poolSprite(node) {
+      const status = nodeTone(node.status);
+      const style = agentConnected && status === "ok" ? " is-ready" : status === "bad" || node.planned ? " is-unavailable" : "";
+      return `<span class="pool-sprite-frame ${node.sprite}"><img class="pool-sprite${style}" src="/assets/pool-${node.sprite}.png" alt="" width="48" height="48"></span>`;
+    }
+
+    function reservationPhase(workspace) {
+      if (workspace.phase === "releasing") return { text: "Releasing", tone: "warn" };
+      return { text: workspace.slot ? "Reserved" : "Awaiting placement", tone: "plain" };
+    }
+
+    function workspacePhase(workspace, worker) {
+      const run = workspace.runs?.at(-1);
+      if (!run || workspace.phase === "releasing") return reservationPhase(workspace);
+      const observedAt = Date.parse(run.checkedAt);
+      if (run.phase === "running" && (
+        nodeTone(worker?.status) === "bad" || worker?.status === "unknown" || run.blocker ||
+        !Number.isFinite(observedAt) || Date.now() - observedAt > 90_000
+      )) return { text: "Last seen running", tone: "warn" };
+      const label = ({ queued: "Queued", submitting: "Submitting", dispatching: "Dispatching", submitted: "Waiting to start",
+        running: "Running", stopping: "Stopping", done: "Completed", failed: "Failed", paused: "Paused" })[run.phase] || "Unknown";
+      return { text: label, tone: ({ running: "ok", done: "ok", failed: "bad", stopping: "warn", paused: "warn" })[run.phase] || "plain" };
+    }
+
+    function workspaceOwner(workspace) {
+      return workspace.requester || "Operator";
+    }
+
+    function poolNodeCard(node) {
+      const summary = resourceSummary([node.resource]);
+      const reservations = (latestCompute?.workspaces || []).filter((ws) => ws.slot?.node === node.name);
+      const metrics = summary.available ? `<div class="node-stat-list">
+        ${metric("CPU", `${summary.cpuPercent.toFixed(1)}% used`, `${(100 - summary.cpuPercent).toFixed(1)}%`, summary.cpuPercent)}
+        ${metric("Memory", `${formatBytes(summary.memoryUsedBytes)} used`, formatBytes(Math.max(0, summary.memoryTotalBytes - summary.memoryUsedBytes)), summary.memoryPercent)}
+        ${metric("Root disk", `${formatBytes(summary.diskUsedBytes)} used`, formatBytes(Math.max(0, summary.diskTotalBytes - summary.diskUsedBytes)), summary.diskPercent)}
+      </div>` : `<p class="muted">${node.planned ? "Guest enrollment pending." : "No host telemetry available."}</p>`;
+      return `<article class="pool-node-card">
+        <div class="pool-node-head">
+          ${poolSprite(node)}
+          <div><h3>${escapeHTML(node.label)}</h3><p>${escapeHTML(node.description)}</p>
+            ${pill(node.status, nodeTone(node.status))}</div>
         </div>
-        <div class="node-stat-list">
-          ${metric("CPU", `${summary.cpuPercent.toFixed(1)}% used`, `${(100 - summary.cpuPercent).toFixed(1)}%`, summary.cpuPercent)}
-          ${metric("Memory", `${formatBytes(summary.memoryUsedBytes)} used`, formatBytes(Math.max(0, summary.memoryTotalBytes - summary.memoryUsedBytes)), summary.memoryPercent)}
-          ${metric("Root disk", `${formatBytes(summary.diskUsedBytes)} used`, formatBytes(Math.max(0, summary.diskTotalBytes - summary.diskUsedBytes)), summary.diskPercent)}
-        </div>
-        <div class="backend-reservations"><h4>Backend reservations</h4>${backendReservations(resource.name)}</div>
+        ${metrics}
+        <div class="backend-reservations"><h4>Managed backends</h4>${backendReservations(node.name)}</div>
+        ${node.worker ? `<div class="backend-reservations"><h4>Workspace reservations · ${reservations.length}/${escapeHTML(node.worker.slots)}</h4>
+          ${reservations.map((ws) => {
+            const phase = workspacePhase(ws, node.worker);
+            return `<div class="backend-row"><div><a href="#compute-panel">${escapeHTML(ws.name)}</a><br><span>${escapeHTML(workspaceOwner(ws))}</span></div>${pill(phase.text, phase.tone)}</div>`;
+          }).join("") || '<p class="backend-empty">No workspaces reserved.</p>'}
+        </div>` : ""}
       </article>`;
     }
 
-    function renderResources(resources) {
-      latestResources = Array.isArray(resources) ? resources : [];
-      const configuredOracleNames = new Set((latestConfig.Nodes || [])
-        .filter((node) => String(node.Provider || node.provider || "").toLowerCase() === "oracle")
-        .map((node) => node.Name || node.name));
-      let oracleResources = latestResources.filter((resource) => configuredOracleNames.has(resource.name) || String(resource.name).startsWith("oracle-"));
-      if (!oracleResources.length && !configuredOracleNames.size) oracleResources = latestResources;
-      oracleResources.sort((left, right) => String(left.name).localeCompare(String(right.name)));
-      if (!oracleResources.length) {
-        resourceGrid.innerHTML = `<div class="empty">No live Oracle resource samples are available.</div>`;
-        return;
-      }
-      const summary = resourceSummary(oracleResources);
-      const allApps = (latestConfig.Apps || []).filter((app) => {
-        const live = (latestState.Apps || {})[app.Name] || {};
-        return oracleResources.some((resource) => resource.name === (live.Node || app.PreferNode || ""));
-      });
-      if (!resourceChartExpanded) {
-        resourceGrid.innerHTML = `<div class="oracle-resource-shell">
-          <button id="oracle-pool-toggle" class="oracle-pool-card" type="button" aria-expanded="false">
-            ${ringMarkup(summary.overallPercent, "pool load")}
-            <div class="pool-copy">
-              <div><h3>Combined Oracle pool</h3><p>${summary.available}/${oracleResources.length} nodes reporting · ${allApps.length} managed backend${allApps.length === 1 ? "" : "s"}</p></div>
-              <div class="pool-stat-grid">
-                <div class="pool-stat"><span>CPU</span><strong>${summary.cpuPercent.toFixed(1)}%</strong></div>
-                <div class="pool-stat"><span>Memory</span><strong>${formatBytes(summary.memoryUsedBytes)} / ${formatBytes(summary.memoryTotalBytes)}</strong></div>
-                <div class="pool-stat"><span>Root disk</span><strong>${formatBytes(summary.diskUsedBytes)} / ${formatBytes(summary.diskTotalBytes)}</strong></div>
-              </div>
-              <span class="pool-hint">Click to split by Oracle node →</span>
-            </div>
-          </button>
+    function poolRing(nodes) {
+      const segment = 360 / nodes.length;
+      const colors = { ok: "var(--ok)", warn: "var(--warn)", bad: "var(--bad)", plain: "var(--border-strong)" };
+      return nodes.flatMap((node, index) => {
+        const start = index * segment;
+        const end = (index + 1) * segment;
+        const gap = Math.min(4, segment / 4);
+        return [`${colors[nodeTone(node.status)]} ${start}deg ${end - gap}deg`, `var(--surface-2) ${end - gap}deg ${end}deg`];
+      }).join(", ");
+    }
+
+    function renderResources(animate = false) {
+      const focusToggle = document.activeElement?.id === "pool-view-toggle";
+      const nodes = poolNodes();
+      const ready = nodes.filter((node) => node.status === "ready").length;
+      const summary = resourceSummary(nodes.map((node) => node.resource));
+      const reveal = animate ? " pool-reveal" : "";
+      if (resourceChartExpanded) {
+        resourceGrid.innerHTML = `<div class="pool-shell${reveal}">
+          <div class="pool-split-head"><h3>Machines</h3><button id="pool-view-toggle" type="button" aria-expanded="true" aria-controls="pool-node-details">Combined view</button></div>
+          <div id="pool-node-details" class="pool-node-grid">${nodes.map(poolNodeCard).join("")}</div>
         </div>`;
       } else {
-        resourceGrid.innerHTML = `<div class="oracle-resource-shell">
-          <div class="oracle-split-head"><div><h3>Oracle nodes</h3><p class="muted">Live host usage and per-backend scheduler reservations.</p></div><button id="oracle-pool-toggle" type="button" aria-expanded="true">← Combined view</button></div>
-          <div class="oracle-node-grid">${oracleResources.map(nodeResourcePanel).join("")}</div>
-        </div>`;
+        resourceGrid.innerHTML = `<button id="pool-view-toggle" class="pool-switch${reveal}" type="button" aria-expanded="false">
+          <span class="pool-ring" style="--ring-fill:conic-gradient(${poolRing(nodes)})">
+            <span class="pool-ring-copy"><strong>${ready}/${nodes.length}</strong><span>Nodes ready</span></span>
+          </span>
+          <span class="pool-summary">
+            <span class="pool-roster">${nodes.map((node) => `<span class="pool-node-label">${poolSprite(node)}<span>${escapeHTML(node.label)}<span class="sr-only"> · ${escapeHTML(node.status)}</span></span></span>`).join("")}</span>
+            ${summary.available ? `<span class="pool-metrics">
+              <span class="pool-metric"><span>CPU average</span><strong>${summary.cpuPercent.toFixed(1)}%</strong></span>
+              <span class="pool-metric"><span>Memory</span><strong>${formatBytes(summary.memoryUsedBytes)} / ${formatBytes(summary.memoryTotalBytes)}</strong></span>
+              <span class="pool-metric"><span>Root disk</span><strong>${formatBytes(summary.diskUsedBytes)} / ${formatBytes(summary.diskTotalBytes)}</strong></span>
+            </span><span class="pool-hint">Telemetry from ${summary.available} of ${nodes.length} machines</span>` : ""}
+            <span class="pool-hint">View machines →</span>
+          </span>
+        </button>`;
       }
-      document.getElementById("oracle-pool-toggle")?.addEventListener("click", () => {
+      const toggle = document.getElementById("pool-view-toggle");
+      toggle.addEventListener("click", () => {
         resourceChartExpanded = !resourceChartExpanded;
-        renderResources(latestResources);
+        renderResources(true);
       });
+      if (focusToggle) toggle.focus({ preventScroll: true });
     }
 
     function markUpdated(value, cached = false) {
-      const date = value ? new Date(value) : new Date();
-      if (Number.isNaN(date.getTime())) return;
+      const date = value ? new Date(value) : null;
+      const time = date && !Number.isNaN(date.getTime());
+      lastUpdated.dataset.source = cached ? "cached" : "live";
       lastUpdated.textContent = cached
-        ? `Last live snapshot ${date.toLocaleString([], { dateStyle: "medium", timeStyle: "medium" })}`
-        : `Live · updated ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+        ? `Cached pool data${time ? " from " + date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : ""} · not live`
+        : `Live pool data${time ? " · updated " + date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""}`;
     }
 
     function renderTraffic(checks) {
@@ -1676,39 +1729,38 @@
         latencyHistory = latencyHistory.slice(-trafficBars.length);
         try { sessionStorage.setItem("poolctlLatencyHistory", JSON.stringify(latencyHistory)); } catch (_) {}
       }
+      const latest = latencyHistory.at(-1);
+      latencyLatest.textContent = latest === undefined ? "Awaiting samples" : `Latest avg. ${latest} ms`;
       const max = Math.max(...latencyHistory, 1);
       const offset = trafficBars.length - latencyHistory.length;
       trafficBars.forEach((bar, index) => {
         const latency = latencyHistory[index - offset];
-        bar.style.height = latency === undefined ? "10%" : `${Math.max(12, Math.round((latency / max) * 100))}%`;
-        bar.classList.toggle("hot", latency !== undefined && latency === max);
+        bar.style.height = latency === undefined ? "0" : `${Math.max(3, Math.round((latency / max) * 100))}%`;
+        bar.classList.toggle("latest", latency !== undefined && index === trafficBars.length - 1);
         bar.title = latency === undefined ? "Awaiting sample" : `${latency} ms`;
       });
     }
 
     function resetLiveData() {
-      nomadState.textContent = "locked";
-      traefikState.textContent = "locked";
-      wireguardState.textContent = "locked";
-      controlSummary.textContent = "locked";
-      workerSummary.textContent = "locked";
-      appsBody.innerHTML = `<tr><td colspan="8" class="muted">Sign in to load live apps.</td></tr>`;
-      reservationsBody.innerHTML = `<tr><td colspan="4" class="muted">Sign in to load project reservations.</td></tr>`;
-      resourceGrid.innerHTML = `<div class="empty">Sign in to load node resources.</div>`;
-      resourceMode.textContent = "Agent locked";
-      resourceMode.className = "pill plain muted";
-      nodeList.innerHTML = `<div class="empty">Sign in to load live nodes.</div>`;
-      nodeActions.innerHTML = `<div class="empty">Sign in to load node controls.</div>`;
+      poolDataSections.forEach((section) => { section.hidden = true; });
+      lastUpdated.dataset.source = "signed-out";
+      lastUpdated.textContent = "Sign in to load pool data.";
+      for (const element of [resourceGrid, nodeList, nodeActions, appsBody, reservationsBody]) element.replaceChildren();
     }
 
     function setUnlocked(unlocked) {
       if (!unlocked && window.closeCredentialDialogs) window.closeCredentialDialogs();
       agentConnected = unlocked;
+      agentOutputPanel.hidden = !unlocked;
       if (!unlocked) {
+        latestCompute = null;
+        resourceChartExpanded = false;
         document.getElementById("compute-panel").hidden = true;
         document.getElementById("compute-list").replaceChildren();
         document.getElementById("compute-feed").replaceChildren();
-        document.getElementById("compute-workers").replaceChildren();
+        document.getElementById("compute-runs").replaceChildren();
+        computeResult.hidden = true;
+        computeMessage.hidden = true;
         computeGeneration++;
         computeSession++;
         computeSignature = "";
@@ -1721,22 +1773,10 @@
       });
       syncAuthControls();
       addApp.disabled = !unlocked || actionRunning;
-      agentState.textContent = unlocked ? "agent connected" : "agent locked";
-      agentState.className = `pill ${unlocked ? "ok" : "warn"}`;
-      for (const id of ["deploy-capability", "node-capability", "status-capability"]) {
-        const el = document.getElementById(id);
-        el.textContent = unlocked ? "agent enabled" : "locked";
-        el.className = `pill ${unlocked ? "ok" : "warn"}`;
-      }
-      resourceMode.textContent = unlocked ? "Live Nomad client stats" : "Agent locked";
-      resourceMode.className = `pill ${unlocked ? "ok" : "plain muted"}`;
       if (!unlocked) {
         const snapshot = loadSnapshot();
         if (snapshot) {
           renderAgent(snapshot.data, { cached: true });
-          agentState.textContent = "agent locked · cached view";
-          resourceMode.textContent = "Cached snapshot · not live";
-          resourceMode.className = "pill warn";
         } else {
           resetLiveData();
         }
@@ -1745,8 +1785,6 @@
 
     async function loadHealth() {
       health.innerHTML = `<tr><td colspan="3" class="muted">Checking Oracle ingress...</td></tr>`;
-      overall.textContent = "checking";
-      overall.style.color = "";
       try {
         const res = await fetch("/api/smoke", { cache: "no-store" });
         const raw = await res.text();
@@ -1757,8 +1795,6 @@
           throw new Error(`health endpoint returned ${res.status}`);
         }
         if (!res.ok || !Array.isArray(data.checks)) throw new Error(data.error || `health request failed (${res.status})`);
-        overall.textContent = data.ok ? "healthy" : "degraded";
-        overall.style.color = data.ok ? "var(--ok)" : "var(--bad)";
         health.innerHTML = data.checks.map((check) => `
           <tr>
             <td><a href="${escapeHTML(check.url)}" target="_blank" rel="noreferrer">${escapeHTML(check.label)}</a></td>
@@ -1768,8 +1804,6 @@
         `).join("");
         renderTraffic(data.checks);
       } catch (error) {
-        overall.textContent = "error";
-        overall.style.color = "var(--bad)";
         health.innerHTML = `<tr><td colspan="3">${pill(error.message, "bad")}</td></tr>`;
       }
     }
@@ -1838,6 +1872,11 @@
       latestState = state;
       latestDNS = data.DNS || data.dns || {};
       latestCapabilities = data.Capabilities || data.capabilities || {};
+      if (!latestCapabilities.workspacesV1 || options.cached) {
+        latestCompute = null;
+        computeSignature = "";
+        computeSubmit.disabled = true;
+      }
       const managedAppLifecycleV2 = Boolean(latestCapabilities.managedAppLifecycleV2);
       const appDeployTokensV1 = Boolean(latestCapabilities.appDeployTokensV1);
       nomadState.innerHTML = statePill(system.nomad || system.Nomad);
@@ -1872,7 +1911,10 @@
         </tr>`;
       }).join("") || `<tr><td colspan="8" class="muted">No apps configured.</td></tr>`;
 
-      renderResources(data.resources || data.Resources || []);
+      const resources = data.resources || data.Resources;
+      latestResources = Array.isArray(resources) ? resources : [];
+      poolDataSections.forEach((section) => { section.hidden = false; });
+      renderResources();
 
       const nodeState = state.Nodes || {};
       const configuredNodes = config.Nodes || [];
@@ -1886,17 +1928,9 @@
         <td>${escapeHTML(node.Provider || "worker")} · Nomad ineligible</td>
         <td>${statePill("reserved")}</td>
       </tr>`).join("") || `<tr><td colspan="4" class="muted">No project workspaces are reserved.</td></tr>`;
-      const controlNodes = configuredNodes.filter((node) => (node.Role || node.role) === "control-plane");
-      const workerNodes = configuredNodes.filter((node) => (node.Role || node.role) !== "control-plane");
-      const isReady = (node) => {
-        const live = nodeState[node.Name] || {};
-        return Boolean(live.Joined) && !live.Frozen && !live.Draining && !live.ReservedFor;
-      };
-      controlSummary.textContent = controlNodes.length ? `${controlNodes.filter(isReady).length}/${controlNodes.length} ready` : "none";
-      workerSummary.textContent = workerNodes.length ? `${workerNodes.filter(isReady).length}/${workerNodes.length} ready` : "none";
       nodeList.innerHTML = configuredNodes.map((node) => {
         const live = nodeState[node.Name] || {};
-        const stateText = live.ReservedFor ? "reserved" : live.Draining ? "draining" : live.Frozen ? "frozen" : live.Joined ? "joined" : "ready";
+        const stateText = live.ReservedFor ? "reserved" : live.Draining ? "draining" : live.Frozen ? "frozen" : live.Joined ? "joined" : "configured";
         return `<div class="node-card">
           <div>
             <h3>${escapeHTML(node.Name)}</h3>
@@ -1938,22 +1972,24 @@
     }
 
     async function refreshAgent(options = {}) {
-      const credential = await agentCredential();
-      if (!credential) { setUnlocked(false); return; }
+      const generation = ++accessGeneration;
       try {
+        const credential = await agentCredential();
+        if (generation !== accessGeneration) return;
+        if (!credential) { setUnlocked(false); return; }
         const data = await agentFetch("/status", {}, credential);
+        if (generation !== accessGeneration) return;
         saveSnapshot(data);
         setUnlocked(true);
-        setAuthResult("Connected", "ok");
+        setAuthResult("");
         renderAgent(data);
         document.getElementById("compute-panel").hidden = !latestCapabilities.workspacesV1;
         if (latestCapabilities.workspacesV1) loadWorkspaces();
         if (!options.silent) {
           output.textContent = JSON.stringify(data, null, 2);
-        } else if (output.textContent.startsWith("Sign in with")) {
-          output.textContent = "Agent connected. Live pool state was restored from this browser's saved session.";
         }
       } catch (error) {
+        if (generation !== accessGeneration) return;
         if (error.status === 401) {
           if (!window.Clerk?.isSignedIn) sessionStorage.removeItem("poolctlAgentToken");
           setAuthResult(window.Clerk?.isSignedIn ? "Activation pending" : "Rejected", "bad");
@@ -2378,21 +2414,24 @@
         tokenInput.focus();
         return;
       }
+      const generation = ++accessGeneration;
       saveToken.disabled = true;
       setButtonLoading(saveToken, true);
       setAuthResult("Connecting...");
       try {
         const data = await agentFetch("/status", {}, token);
+        if (generation !== accessGeneration) return;
         sessionStorage.setItem("poolctlAgentToken", token);
         saveSnapshot(data);
         tokenInput.value = "";
         setUnlocked(true);
-        setAuthResult("Connected", "ok");
+        setAuthResult("");
         renderAgent(data);
         computePanel.hidden = !latestCapabilities.workspacesV1;
         if (!computePanel.hidden) loadWorkspaces();
-        output.textContent = "Agent unlocked successfully. Hosted operations are enabled for this browser.";
+        output.textContent = "No operation output yet.";
       } catch (error) {
+        if (generation !== accessGeneration) return;
         sessionStorage.removeItem("poolctlAgentToken");
         setUnlocked(false);
         setAuthResult(error.status === 401 ? "Rejected" : "Unavailable", "bad");
@@ -2406,15 +2445,16 @@
     }
 
     async function lockAgentSession() {
+      accessGeneration++;
       closeDeployTokenDialog();
       window.closeCredentialDialogs?.();
-      if (clerkReady && window.Clerk?.isSignedIn) await window.Clerk.signOut();
       sessionStorage.removeItem("poolctlAgentToken");
+      if (clerkReady && window.Clerk?.isSignedIn) await window.Clerk.signOut();
       tokenInput.value = "";
       recoveryVisible = false;
       setUnlocked(false);
-      setAuthResult("Locked");
-      output.textContent = "Signed out. Any saved recovery token was removed from this browser.";
+      setAuthResult("");
+      output.textContent = "No operation output yet.";
     }
 
     async function refreshAll() {
@@ -2430,6 +2470,9 @@
 
     const computePanel = document.getElementById("compute-panel");
     const computeResult = document.getElementById("compute-result");
+    const computeMessage = document.getElementById("compute-message");
+    const computeForm = document.getElementById("compute-create");
+    const computeSubmit = computeForm.querySelector("button");
     const computeDialog = document.getElementById("compute-token");
     const computeSecret = document.getElementById("compute-secret");
     computeDialog.addEventListener("close", () => { computeSecret.value = ""; });
@@ -2437,12 +2480,164 @@
     let computeGeneration = 0;
     let computeSession = 0;
     let computeSignature = "";
+    let computeReserving = false;
     function computeText(tag, text, className) {
       const el = document.createElement(tag);
       el.textContent = text;
       if (className) el.className = className;
       return el;
     }
+    function showComputeResult(text, focus = false) {
+      computeResult.textContent = text;
+      computeResult.hidden = false;
+      if (focus) {
+        computeResult.focus({ preventScroll: true });
+        computeResult.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function runDetails(run) {
+      return [
+        run.id + " · " + run.phase, run.exitCode != null ? "Exit " + run.exitCode : "",
+        run.reason, run.blocker, run.logsIncomplete ? "Some logs could not be retrieved." : "", run.output
+      ].filter(Boolean).join("\n");
+    }
+
+    async function workspaceAction(action, workspace, button) {
+      const session = computeSession;
+      const path = "/workspaces/" + encodeURIComponent(workspace.id);
+      button.disabled = true;
+      try {
+        let result;
+        if (action === "Inspect") result = await agentFetch(path);
+        if (action === "Run") {
+          const command = window.prompt("Command to run in this workspace");
+          if (!command) return;
+          result = await agentFetch(path + "/runs", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), command }) });
+        }
+        if (action === "Pause") {
+          if (!window.confirm("Stop the current command and keep the workspace files?")) return;
+          result = await agentFetch(path + "/pause", { method: "POST" });
+        }
+        if (action === "Rotate token") {
+          if (!window.confirm("Replace the credential for " + workspace.name + "?")) return;
+          result = await agentFetch(path + "/token", { method: "POST" });
+          if (computePanel.hidden || session !== computeSession) return;
+          computeSecret.value = workspace.id + "\n" + result.token;
+          computeDialog.showModal();
+        }
+        if (action === "Release") {
+          if (!window.confirm("Release " + workspace.name + " and permanently delete its files?")) return;
+          result = await agentFetch(path, { method: "DELETE" });
+        }
+        if (session !== computeSession || computePanel.hidden) return;
+        const view = result.workspace;
+        const cleanup = view.cleanup && ["Cleanup " + view.cleanup.phase, view.cleanup.reason, view.cleanup.output].filter(Boolean).join("\n");
+        const runs = (view.runs || []).map(runDetails);
+        showComputeResult([view.name + " · " + view.phase, view.id, view.message, cleanup, ...runs].filter(Boolean).join("\n\n"), action === "Inspect");
+        if (action !== "Inspect") await loadWorkspaces();
+      } catch (error) {
+        if (!computePanel.hidden && session === computeSession) showComputeResult(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function inspectWorkspaceRun(workspace, run, button) {
+      const session = computeSession;
+      button.disabled = true;
+      try {
+        const data = await agentFetch(`/workspaces/${encodeURIComponent(workspace.id)}/runs/${encodeURIComponent(run.id)}`);
+        if (!computePanel.hidden && session === computeSession) {
+          showComputeResult([workspace.name, data.report?.explanation, runDetails(data.run)].filter(Boolean).join("\n\n"), true);
+        }
+      } catch (error) {
+        if (!computePanel.hidden && session === computeSession) showComputeResult(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function renderWorkspaceRuns(workspaces, workers) {
+      const table = document.getElementById("compute-runs");
+      const rows = workspaces.filter((ws) => ws.runs?.length).map((ws) => {
+        const row = document.createElement("tr");
+        const run = ws.runs.at(-1);
+        const worker = workers.get(ws.slot?.node);
+        const phase = workspacePhase(ws, worker);
+        for (const text of [workspaceOwner(ws), ws.name, ws.slot?.node || "Awaiting placement", run.id]) {
+          row.append(computeText("td", text));
+        }
+        const status = document.createElement("td");
+        status.append(computeText("span", phase.text, "pill " + phase.tone));
+        status.title = run.blocker || run.reason || "";
+        const outputCell = document.createElement("td");
+        const inspect = computeText("button", "Inspect");
+        inspect.type = "button";
+        inspect.setAttribute("aria-label", "Inspect run " + run.id);
+        inspect.onclick = () => inspectWorkspaceRun(ws, run, inspect);
+        outputCell.append(inspect);
+        row.append(status, outputCell);
+        return row;
+      });
+      table.replaceChildren(...rows);
+      if (!rows.length) {
+        const row = table.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 6;
+        cell.textContent = "No runs recorded.";
+        cell.className = "muted";
+      }
+    }
+
+    function renderWorkspaces(data) {
+      const workspaces = data.workspaces || [];
+      const workers = new Map((data.workers || []).map((worker) => [worker.node, worker]));
+      const select = computeForm.elements.architecture;
+      const previous = select.value;
+      const arches = [...new Set((data.slots || []).map((slot) => slot.architecture || "arm64"))];
+      select.replaceChildren(...arches.map((arch) => new Option(arch, arch)));
+      if (arches.includes(previous)) select.value = previous;
+      select.disabled = !arches.length;
+      computeSubmit.disabled = computeReserving || !arches.length;
+      computeMessage.textContent = arches.length ? "" : "No compute slots are enrolled.";
+      computeMessage.hidden = Boolean(arches.length);
+      document.getElementById("compute-count").textContent = "Reservations · " + workspaces.length;
+
+      const events = [...workspaces, ...(data.released || [])].flatMap((ws) => (ws.events || []).map((event) => ({ ...event, name: ws.name })));
+      events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+      const feed = document.getElementById("compute-feed");
+      feed.replaceChildren(...events.slice(0, 60).map((event) => {
+        const item = computeText("li", event.name + " · " + event.text, "compute-event");
+        const time = computeText("time", new Date(event.at).toLocaleString());
+        time.dateTime = event.at;
+        item.append(time);
+        return item;
+      }));
+      if (!events.length) feed.append(computeText("li", "No recorded activity.", "compute-empty"));
+
+      const list = document.getElementById("compute-list");
+      list.replaceChildren(...workspaces.map((ws) => {
+        const row = computeText("article", "", "compute-row");
+        const title = computeText("div", "", "compute-title");
+        const phase = reservationPhase(ws);
+        title.append(computeText("strong", ws.name), computeText("span", phase.text, "pill " + phase.tone));
+        const meta = [workspaceOwner(ws), ws.architecture || "arm64", ws.slot?.node || "Awaiting placement",
+          ws.slot && (ws.slot.cpuMHz + " MHz / " + ws.slot.memoryMB + " MiB"), ws.message].filter(Boolean).join(" · ");
+        const actions = computeText("div", "", "compute-actions");
+        for (const action of ["Inspect", "Run", "Pause", "Rotate token", "Release"]) {
+          const button = computeText("button", action);
+          button.type = "button";
+          button.onclick = () => workspaceAction(action, ws, button);
+          actions.append(button);
+        }
+        row.append(title, computeText("small", meta, "compute-meta"), actions);
+        return row;
+      }));
+      if (!workspaces.length) list.append(computeText("p", "No active reservations.", "compute-empty"));
+      renderWorkspaceRuns(workspaces, workers);
+    }
+
     async function loadWorkspaces() {
       const generation = ++computeGeneration;
       try {
@@ -2451,103 +2646,51 @@
         const signature = JSON.stringify(data);
         if (signature === computeSignature) return;
         computeSignature = signature;
-        const select = document.querySelector("#compute-create select");
-        const previous = select.value;
-        document.getElementById("compute-workers").replaceChildren(...(data.workers || []).map(worker => {
-          const held = data.workspaces.filter(ws => ws.slot?.node === worker.node).length;
-          return computeText("span",worker.node + " · " + worker.architecture + " · " + worker.status + " · " + held + "/" + worker.slots + " reserved","pill " + (worker.status === "ready" ? "ok" : "warn"));
-        }));
-        const arches = [...new Set((data.slots || [{architecture:"arm64"}]).map(slot => slot.architecture || "arm64"))];
-        select.replaceChildren(...arches.map(arch => new Option(arch, arch)));
-        if (arches.includes(previous)) select.value = previous;
-        document.getElementById("compute-count").textContent = "Reservations · " + data.workspaces.length;
-        const events = [...data.workspaces, ...(data.released || [])].flatMap(ws => (ws.events || []).map(e => ({...e, name:ws.name})));
-        events.sort((a,b) => Date.parse(b.at)-Date.parse(a.at));
-        const feed=document.getElementById("compute-feed");
-        feed.replaceChildren(...events.slice(0,60).map(e => {
-          const li=computeText("li", e.name + " · " + e.text);
-          li.append(computeText("time", new Date(e.at).toLocaleString()));
-          return li;
-        }));
-        if (!events.length) feed.append(computeText("li","No recorded activity."));
-        const list = document.getElementById("compute-list");
-        list.replaceChildren();
-        for (const ws of data.workspaces) {
-          const row=computeText("article","","compute-row");
-          const title=computeText("div","","compute-title");
-          const phase=ws.runs?.at(-1)?.phase || ws.phase;
-          title.append(computeText("strong",ws.name),computeText("span",ws.phase==="releasing" ? "releasing" : phase,"pill " + (ws.message || phase==="failed" ? "warn" : "plain")));
-          row.append(title,computeText("small",[ws.architecture || "arm64",ws.slot?.node || "Awaiting placement",ws.slot && (ws.slot.cpuMHz+" MHz / "+ws.slot.memoryMB+" MiB"),ws.requester,ws.message].filter(Boolean).join(" · ")));
-          const actions=computeText("div","","compute-actions");
-          row.append(actions);
-          for (const action of ["Inspect", "Run", "Pause", "Rotate token", "Release"]) {
-            const button = document.createElement("button");
-            button.textContent = action;
-            button.onclick = async () => {
-              const session = computeSession;
-              const path = "/workspaces/" + encodeURIComponent(ws.id);
-              button.disabled = true;
-              try {
-                let result;
-                if (action === "Inspect") result = await agentFetch(path);
-                if (action === "Run") {
-                  const command = window.prompt("Command to run in this workspace");
-                  if (!command) return;
-                  result = await agentFetch(path + "/runs", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), command }) });
-                }
-                if (action === "Pause") {
-                  if (!window.confirm("Stop the current command and keep the workspace files?")) return;
-                  result = await agentFetch(path + "/pause", { method: "POST" });
-                }
-                if (action === "Rotate token") {
-                  if (!window.confirm("Replace the credential for " + ws.name + "?")) return;
-                  result = await agentFetch(path + "/token", { method: "POST" });
-                  if (!computePanel.hidden && session === computeSession) {
-                    computeSecret.value = ws.id + "\n" + result.token;
-                    computeDialog.showModal();
-                  }
-                }
-                if (action === "Release") {
-                  if (!window.confirm("Release " + ws.name + " and permanently delete its files?")) return;
-                  result = await agentFetch(path, { method: "DELETE" });
-                }
-                if (session !== computeSession || computePanel.hidden) return;
-                computeResult.textContent = [result.workspace.name + " · " + result.workspace.phase, result.workspace.id, result.workspace.message, result.workspace.cleanup && ["Cleanup " + result.workspace.cleanup.phase, result.workspace.cleanup.reason, result.workspace.cleanup.output].filter(Boolean).join("\n"), ...(result.workspace.runs || []).map(r => [r.id + " · " + r.phase, r.exitCode != null ? "Exit " + r.exitCode : "",r.reason,r.output].filter(Boolean).join("\n"))].filter(Boolean).join("\n");
-                await loadWorkspaces();
-              } catch (err) { if (!computePanel.hidden && session === computeSession) computeResult.textContent = err.message; }
-              finally { button.disabled = false; }
-            };
-            actions.append(button);
-          }
-          list.append(row);
-        }
-        if (!data.workspaces.length) list.append(computeText("p","No active reservations.","muted"));
-      } catch (err) {
+        latestCompute = data;
+        renderResources();
+        renderWorkspaces(data);
+      } catch (error) {
         if (generation !== computeGeneration || computePanel.hidden) return;
-        if (err.status === 401) setUnlocked(false);
-        else computeResult.textContent = err.message;
+        if (error.status === 401) {
+          setUnlocked(false);
+        } else {
+          latestCompute = null;
+          computeSignature = "";
+          renderResources();
+          renderWorkspaces({});
+          computeMessage.textContent = "Workspace inventory unavailable. " + error.message;
+          computeMessage.hidden = false;
+        }
       }
     }
     setInterval(() => {
       if (!document.hidden && !computePanel.hidden && !computeDialog.open && !document.activeElement?.matches("#compute-create input, #compute-create select")) loadWorkspaces();
     }, 15000);
     document.getElementById("compute-refresh").onclick = loadWorkspaces;
-    document.getElementById("compute-create").onsubmit = async event => {
+    computeForm.onsubmit = async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
       const session = computeSession;
-      const button = form.querySelector("button");
-      if (button.disabled) return;
-      button.disabled = true;
+      if (computeSubmit.disabled) return;
+      computeReserving = true;
+      computeSubmit.disabled = true;
+      setButtonLoading(computeSubmit, true);
       try {
-        const data = await agentFetch("/workspaces", { method: "POST", body: JSON.stringify({ name: form.elements.workspace.value, architecture: form.elements.architecture.value }) });
+        const data = await agentFetch("/workspaces", {
+          method: "POST",
+          body: JSON.stringify({ name: computeForm.elements.workspace.value, architecture: computeForm.elements.architecture.value })
+        });
         if (computePanel.hidden || session !== computeSession) return;
         computeSecret.value = data.workspace.id + "\n" + data.token;
         computeDialog.showModal();
-        form.reset();
+        computeForm.reset();
         await loadWorkspaces();
-      } catch (err) { if (!computePanel.hidden && session === computeSession) computeResult.textContent = err.message; }
-      finally { button.disabled = false; }
+      } catch (error) {
+        if (!computePanel.hidden && session === computeSession) showComputeResult(error.message);
+      } finally {
+        computeReserving = false;
+        computeSubmit.disabled = !latestCompute?.slots?.length;
+        setButtonLoading(computeSubmit, false);
+      }
     };
 
     saveToken.addEventListener("click", unlockAgent);
