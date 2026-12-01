@@ -4,43 +4,55 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 type Store struct {
-	dir     string
-	tokenMu *sync.Mutex
+	dir string
 }
 
 func NewStore(dir string) Store {
-	return Store{dir: dir, tokenMu: &sync.Mutex{}}
+	return Store{dir: dir}
 }
 
 func (s Store) Init() (bool, error) {
-	if _, err := os.Stat(s.dir); err == nil {
+	if err := os.MkdirAll(s.dir, 0755); err != nil {
+		return false, err
+	}
+	lock, err := s.lock()
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	_, configErr := os.Stat(filepath.Join(s.dir, "config.yaml"))
+	_, stateErr := os.Stat(filepath.Join(s.dir, "state.yaml"))
+	if configErr == nil && stateErr == nil {
 		return false, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, err
 	}
-
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return false, err
+	if !errors.Is(configErr, os.ErrNotExist) || !errors.Is(stateErr, os.ErrNotExist) {
+		return false, errors.New("incomplete or inaccessible pool store; recover existing config and state before initialization")
 	}
-	if err := os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(defaultConfig), 0o644); err != nil {
-		return false, err
-	}
-	if err := os.WriteFile(filepath.Join(s.dir, "state.yaml"), []byte(defaultState), 0o600); err != nil {
+	if err := s.commitPair(defaultConfig, defaultState); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
 func (s Store) Load() (Config, State, error) {
+	lock, err := s.lock()
+	if err != nil {
+		return Config{}, State{}, err
+	}
+	defer lock.Close()
+	return s.load()
+}
+
+func (s Store) load() (Config, State, error) {
 	cfgBytes, err := os.ReadFile(filepath.Join(s.dir, "config.yaml"))
 	if err != nil {
 		return Config{}, State{}, fmt.Errorf("read config: %w; run poolctl init first", err)
@@ -55,16 +67,40 @@ func (s Store) Load() (Config, State, error) {
 		return Config{}, State{}, err
 	}
 	state := parseState(string(stateBytes))
+	state.originalNodes = maps.Clone(state.Nodes)
+	state.originalApps = maps.Clone(state.Apps)
 	return cfg, state, nil
 }
 
 func (s Store) SaveState(state State) error {
-	state.ensure()
-	return os.WriteFile(filepath.Join(s.dir, "state.yaml"), []byte(formatState(state)), 0o600)
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	_, live, err := s.load()
+	if err != nil {
+		return err
+	}
+	if err := mergeRecords("node", state.originalNodes, state.Nodes, live.Nodes); err != nil {
+		return err
+	}
+	if err := mergeRecords("app", state.originalApps, state.Apps, live.Apps); err != nil {
+		return err
+	}
+	if maps.Equal(live.Nodes, live.originalNodes) && maps.Equal(live.Apps, live.originalApps) {
+		return nil
+	}
+	return s.replaceFile("state.yaml", []byte(formatState(live)))
 }
 
 func (s Store) AddNode(node Node) error {
-	cfg, state, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -98,14 +134,16 @@ func (s Store) AddNode(node Node) error {
 	if _, ok := state.Nodes[node.Name]; !ok {
 		state.Nodes[node.Name] = NodeState{}
 	}
-	if err := os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o644); err != nil {
-		return err
-	}
-	return s.SaveState(state)
+	return s.commitPair(formatConfig(cfg), formatState(state))
 }
 
 func (s Store) AddApp(app App) error {
-	cfg, state, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -120,14 +158,16 @@ func (s Store) AddApp(app App) error {
 		dnsStatus = "pending"
 	}
 	state.Apps[app.Name] = AppState{Node: app.PreferNode, Status: "configured", DNSStatus: dnsStatus}
-	if err := os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o644); err != nil {
-		return err
-	}
-	return s.SaveState(state)
+	return s.commitPair(formatConfig(cfg), formatState(state))
 }
 
 func (s Store) SetAppDNS(name, status, message string) error {
-	cfg, state, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -139,11 +179,44 @@ func (s Store) SetAppDNS(name, status, message string) error {
 		message = message[:240]
 	}
 	state.SetAppDNS(name, status, message)
-	return s.SaveState(state)
+	return s.replaceFile("state.yaml", []byte(formatState(state)))
+}
+
+// RecordAppDeployment commits verified placement against the latest DNS state.
+func (s Store) RecordAppDeployment(name, node, image string) error {
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
+	if err != nil {
+		return err
+	}
+	for i := range cfg.Apps {
+		if cfg.Apps[i].Name != name {
+			continue
+		}
+		state.SetApp(name, node, "deployed")
+		if image == "" {
+			return s.replaceFile("state.yaml", []byte(formatState(state)))
+		}
+		if !safeImageReference(image) {
+			return errors.New("invalid deployed image reference")
+		}
+		cfg.Apps[i].Image = image
+		return s.commitPair(formatConfig(cfg), formatState(state))
+	}
+	return fmt.Errorf("unknown app %q", name)
 }
 
 func (s Store) SetAppImage(name, image string) error {
-	cfg, _, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, _, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -153,14 +226,19 @@ func (s Store) SetAppImage(name, image string) error {
 	for i := range cfg.Apps {
 		if cfg.Apps[i].Name == name {
 			cfg.Apps[i].Image = image
-			return os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o600)
+			return s.replaceFile("config.yaml", []byte(formatConfig(cfg)))
 		}
 	}
 	return fmt.Errorf("unknown app %q", name)
 }
 
 func (s Store) UpdateApp(name string, app App) error {
-	cfg, state, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -182,8 +260,10 @@ func (s Store) UpdateApp(name string, app App) error {
 		return fmt.Errorf("unknown app %q", name)
 	}
 	current := state.Apps[name]
-	current.Node = app.PreferNode
-	current.Status = "configured"
+	if current.Status != "deployed" {
+		current.Node = app.PreferNode
+		current.Status = "configured"
+	}
 	if app.ManageDNS {
 		current.DNSStatus = "pending"
 		current.DNSMessage = "application configuration changed; DNS must be verified"
@@ -192,14 +272,16 @@ func (s Store) UpdateApp(name string, app App) error {
 		current.DNSMessage = ""
 	}
 	state.Apps[name] = current
-	if err := os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o600); err != nil {
-		return err
-	}
-	return s.SaveState(state)
+	return s.commitPair(formatConfig(cfg), formatState(state))
 }
 
 func (s Store) DeleteApp(name string) error {
-	cfg, state, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -217,17 +299,19 @@ func (s Store) DeleteApp(name string) error {
 	}
 	cfg.Apps = apps
 	delete(state.Apps, name)
-	if err := os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o600); err != nil {
+	if err := s.removeDeployTokens(name); err != nil {
 		return err
 	}
-	if err := s.SaveState(state); err != nil {
-		return err
-	}
-	return s.RemoveDeployTokens(name)
+	return s.commitPair(formatConfig(cfg), formatState(state))
 }
 
 func (s Store) SetNodeJoined(name string, joined bool) error {
-	cfg, state, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, state, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -235,7 +319,7 @@ func (s Store) SetNodeJoined(name string, joined bool) error {
 		return fmt.Errorf("unknown node %q", name)
 	}
 	state.SetJoined(name, joined)
-	return s.SaveState(state)
+	return s.replaceFile("state.yaml", []byte(formatState(state)))
 }
 
 func validateNewNode(cfg Config, node Node) error {
@@ -251,8 +335,8 @@ func validateNewNode(cfg Config, node Node) error {
 	if node.PublicIP == "" {
 		return errors.New("missing public IP")
 	}
-	if node.SSHUser == "" {
-		return errors.New("missing SSH user")
+	if !validSSHUser(node.SSHUser) {
+		return errors.New("supply a valid SSH account name")
 	}
 	if node.SSHKey == "" {
 		return errors.New("missing SSH key path")
@@ -320,12 +404,17 @@ func validateApp(cfg Config, app App, existingName string) error {
 	return nil
 }
 
+func validSSHUser(user string) bool { return safeID(user) && !strings.HasPrefix(user, "-") }
+
 func validateAppEnv(env map[string]string) error {
 	if len(env) > 64 {
 		return errors.New("environment may contain at most 64 variables")
 	}
 	total := 0
 	for key, value := range env {
+		if err := validateLiteralEnvironment(value); err != nil {
+			return fmt.Errorf("environment variable %q: %w", key, err)
+		}
 		if !validEnvName(key) {
 			return fmt.Errorf("environment variable %q must use letters, numbers, and underscore and must not start with a number", key)
 		}
@@ -454,7 +543,7 @@ func parseConfig(raw string) (Config, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if strings.HasSuffix(trimmed, ":") && !strings.HasPrefix(trimmed, "- ") {
+		if strings.HasSuffix(trimmed, ":") && strings.Count(trimmed, ":") == 1 && !strings.HasPrefix(trimmed, "- ") {
 			switch strings.TrimSuffix(trimmed, ":") {
 			case "nodes":
 				flushApp()
@@ -493,7 +582,9 @@ func parseConfig(raw string) (Config, error) {
 			applyNodeField(currentNode, trimmed)
 		}
 		if section == "apps" && currentApp != nil {
-			applyAppField(currentApp, trimmed)
+			if err := applyAppField(currentApp, trimmed); err != nil {
+				return Config{}, err
+			}
 		}
 	}
 
@@ -534,7 +625,7 @@ func applyNodeField(node *Node, line string) {
 	}
 }
 
-func applyAppField(app *App, line string) {
+func applyAppField(app *App, line string) error {
 	switch {
 	case strings.HasPrefix(line, "image:"):
 		app.Image = value(line)
@@ -559,8 +650,11 @@ func applyAppField(app *App, line string) {
 	case strings.HasPrefix(line, "secret_env:"):
 		app.SecretEnv = value(line) == "true"
 	case strings.HasPrefix(line, "env_json:"):
-		_ = json.Unmarshal([]byte(rawValue(line)), &app.Env)
+		if err := json.Unmarshal([]byte(rawValue(line)), &app.Env); err != nil {
+			return fmt.Errorf("invalid env_json for app %q", app.Name)
+		}
 	}
+	return nil
 }
 
 func parseState(raw string) State {
@@ -741,7 +835,7 @@ func atoi(raw string) int {
 const defaultConfig = `name: personal-compute-pool
 
 nodes:
-	- name: oracle-main
+  - name: oracle-main
     role: control-plane
     provider: oracle
     cost_mode: free_tier_primary
@@ -781,7 +875,12 @@ apps: []
 // MarkAppManagedCredentials prevents newer local/disabled agents from silently
 // deploying an opted-in app without its last applied credential references.
 func (s Store) MarkAppManagedCredentials(name string) error {
-	cfg, _, err := s.Load()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	cfg, _, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -795,5 +894,10 @@ func (s Store) MarkAppManagedCredentials(name string) error {
 	if !found {
 		return fmt.Errorf("unknown app %q", name)
 	}
-	return os.WriteFile(filepath.Join(s.dir, "config.yaml"), []byte(formatConfig(cfg)), 0o600)
+	return s.replaceFile("config.yaml", []byte(formatConfig(cfg)))
+}
+
+// CredentialDeploymentMarker identifies an unfinished credential deployment in the operator store.
+func (s Store) CredentialDeploymentMarker(app string) string {
+	return filepath.Join(s.dir, ".credential-deploy-"+app)
 }

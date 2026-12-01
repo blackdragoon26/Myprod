@@ -52,8 +52,10 @@ type App struct {
 }
 
 type State struct {
-	Nodes map[string]NodeState
-	Apps  map[string]AppState
+	originalNodes map[string]NodeState
+	originalApps  map[string]AppState
+	Nodes         map[string]NodeState
+	Apps          map[string]AppState
 }
 
 type NodeState struct {
@@ -168,4 +170,11 @@ func (s *State) ensure() {
 	if s.Apps == nil {
 		s.Apps = make(map[string]AppState)
 	}
+}
+
+// Reservation returns the resource request used when rendering an app job,
+// including defaults for applications recorded by older poolctl versions.
+func (a App) Reservation() (cpuMHz, memoryMB int) {
+	a = appWithDefaults(a)
+	return a.CPU, a.MemoryMB
 }

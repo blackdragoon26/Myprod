@@ -108,8 +108,9 @@ the dashboard without an agent restart.
 
 Application-consumed credentials are a separate trust category. Values such
 as `GITHUB_TOKEN`, passwords, API keys, and TOTP seeds must not enter this
-dialog or any application field. They remain in the operator-installed runtime
-environment file on the exact target node.
+CI token dialog or ordinary environment fields. Enter them in **Secrets & registry**
+and apply the draft. Legacy agents use an operator-installed runtime environment
+file on the target node. See [managed credentials](managed-credentials.md).
 
 ## Resource Utilization
 
@@ -198,7 +199,6 @@ guide. Never paste a private SSH key into the hosted dashboard.
 
 The app form intentionally does not support:
 
-- secret values through the dashboard (only an operator-installed fixed runtime environment file is supported);
 - secret-bearing plain environment variables;
 - private registries other than the managed GHCR provider;
 - persistent volumes;

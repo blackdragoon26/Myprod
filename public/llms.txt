@@ -1,4 +1,5 @@
 # Myprod Control
+Agent compute instructions: https://control.sankalpjha.dev/compute-agent.txt
 
 Canonical dashboard: https://control.sankalpjha.dev/
 Fallback dashboard: https://myprod-control.vercel.app/
@@ -37,3 +38,5 @@ screens. Private GHCR images are supported with saved pull credentials. Save
 drafts then explicitly apply. Older agents retain the legacy file/public-image
 workflow. Read docs/managed-credentials.md; never send runtime secrets through CI
 image-update tokens or ordinary app configuration.
+
+Agent compute workspaces: read docs/compute-workspaces.md in the Myprod repository. Check the authenticated workspacesV1 capability. Use the workspace-scoped credential and workspace ID for detached commands, file transfers, pause and release.

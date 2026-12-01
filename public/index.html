@@ -8,6 +8,7 @@
   <meta name="author" content="Sankalp Jha">
   <link rel="canonical" href="https://control.sankalpjha.dev/">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Myprod agent context">
+  <link rel="alternate" type="text/plain" href="/compute-agent.txt" title="Agent compute instructions">
   <title>Myprod Control</title>
   <style>
     /* ---------- Design tokens ---------- */
@@ -621,6 +622,20 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; }
     }
+    #compute-panel { background: linear-gradient(140deg,var(--surface-2),var(--surface) 46%); }
+    #compute-panel .card-head { align-items:center; flex-wrap:wrap; }
+    #compute-panel .card-head h2 { color:var(--text); font-size:18px; text-transform:none; letter-spacing:0; }
+    .compute-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(230px,2fr); gap:18px; margin-top:16px; }
+    #compute-create,.compute-actions,.compute-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    #compute-create select { background:var(--surface); color:var(--text); border:1px solid var(--border-strong); border-radius:6px; padding:7px; }
+    .compute-row,.compute-feed { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px; margin-top:8px; overflow-wrap:anywhere; }
+    .compute-row small { display:block; color:var(--text-muted); margin:5px 0 10px; }
+    .compute-actions button { font-size:12px; padding:4px 8px; }
+    #compute-feed { max-height:320px; overflow:auto; padding-left:0; list-style:none; }
+    #compute-feed li { padding:7px 0; border-bottom:1px solid var(--border); }
+    #compute-feed time { display:block; color:var(--text-muted); font-size:11px; }
+    #compute-result { white-space:pre-wrap; max-height:300px; overflow:auto; }
+    @media(max-width:760px){.compute-grid{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -753,6 +768,15 @@
             <div id="resource-grid" class="resource-grid">
               <div class="empty">Sign in to load node resources.</div>
             </div>
+          </section>
+
+          <section id="compute-panel" class="span-12 card" hidden>
+            <div class="card-head"><h2>Compute workspaces</h2><div class="actions"><a href="/compute-agent.txt">Agent instructions</a><button type="button" id="compute-refresh">Refresh</button></div></div>
+            <form id="compute-create"><label>Workspace name <input name="workspace" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="arm-build"></label> <label>Architecture <select name="architecture"><option>arm64</option></select></label><button>Reserve workspace</button></form>
+            <div id="compute-workers" class="compute-actions" style="margin-top:12px"></div><div class="compute-grid"><div><h3 id="compute-count">Reservations</h3><div id="compute-list"></div></div>
+              <section class="compute-feed"><h3>Recent activity</h3><ol id="compute-feed"></ol></section></div>
+            <dialog id="compute-token"><h3>Workspace access</h3><p>Copy the workspace ID and token for your agent.</p><textarea readonly id="compute-secret" aria-label="Workspace credentials"></textarea><form method="dialog"><button>Done</button></form></dialog>
+            <pre id="compute-result" role="status"></pre>
           </section>
 
           <section id="apps" class="span-12 card">
@@ -988,11 +1012,11 @@
         </details>
         <details>
           <summary>What must exist before I add an application?</summary>
-          <div class="faq-answer"><ul><li>An immutable public container image for the target CPU architecture.</li><li>A service listening on <code>0.0.0.0</code> at the declared container port.</li><li>An unauthenticated health path returning HTTP 2xx.</li><li>A hostname under the configured Netlify zone, or an externally managed hostname already pointing to Oracle ingress at <code>140.245.5.201</code>.</li><li>A joined, eligible, non-draining target node with enough capacity.</li></ul></div>
+          <div class="faq-answer"><ul><li>An immutable container image for the target CPU architecture, public or private GHCR with a saved pull connection.</li><li>A service listening on <code>0.0.0.0</code> at the declared container port.</li><li>An unauthenticated health path returning HTTP 2xx.</li><li>A hostname under the configured Netlify zone, or an externally managed hostname already pointing to Oracle ingress at <code>140.245.5.201</code>.</li><li>A joined, eligible, non-draining target node with enough capacity.</li></ul></div>
         </details>
         <details>
           <summary>What do the Add application fields mean?</summary>
-          <div class="faq-answer"><ul><li><strong>Name:</strong> stable Myprod/Nomad identifier.</li><li><strong>Domain:</strong> public hostname without scheme, path, or port.</li><li><strong>Container image:</strong> public registry reference, preferably pinned to a commit or digest.</li><li><strong>Target node:</strong> exact machine where Nomad should place the workload.</li><li><strong>Container port:</strong> port exposed by the process inside its container.</li><li><strong>CPU and memory:</strong> scheduler reservations, not usage measurements.</li><li><strong>Health path:</strong> HTTP path used to decide whether deployment is healthy.</li><li><strong>Automatic DNS:</strong> create and verify the exact Netlify A record; disable it for externally managed DNS.</li></ul></div>
+          <div class="faq-answer"><ul><li><strong>Name:</strong> stable Myprod/Nomad identifier.</li><li><strong>Domain:</strong> public hostname without scheme, path, or port.</li><li><strong>Container image:</strong> registry reference, preferably pinned to a digest.</li><li><strong>Target node:</strong> exact machine where Nomad should place the workload.</li><li><strong>Container port:</strong> port exposed by the process inside its container.</li><li><strong>CPU and memory:</strong> scheduler reservations, not usage measurements.</li><li><strong>Health path:</strong> HTTP path used to decide whether deployment is healthy.</li><li><strong>Automatic DNS:</strong> create and verify the exact Netlify A record; disable it for externally managed DNS.</li></ul></div>
         </details>
         <details>
           <summary>Does Register application deploy anything?</summary>
@@ -1020,7 +1044,7 @@
         </details>
         <details>
           <summary>What is intentionally unsupported?</summary>
-          <div class="faq-answer"><p>The app form stores bounded non-secret environment variables but never accepts secret values. It can request only a fixed app-specific environment file installed directly on the target node. Private-registry credentials, persistent volumes, arbitrary Nomad configuration, and cloud-instance creation remain unsupported. App deletion preserves external DNS records for separate review.</p></div>
+          <div class="faq-answer"><p>The app form stores bounded non-secret environment variables but never accepts secret values. Use Secrets &amp; registry for managed runtime secrets and private GHCR pull connections. Legacy apps can use a fixed environment file on their target node. Persistent volumes, arbitrary Nomad configuration, and cloud-instance creation remain unsupported. App deletion preserves external DNS records for separate review.</p></div>
         </details>
       </div>
       <div class="faq-footer">
@@ -1165,7 +1189,8 @@
     }
 
     function recoveryToken() {
-      return localStorage.getItem("poolctlAgentToken") || "";
+      localStorage.removeItem("poolctlAgentToken");
+      return sessionStorage.getItem("poolctlAgentToken") || "";
     }
 
     async function agentCredential() {
@@ -1656,6 +1681,18 @@
     function setUnlocked(unlocked) {
       if (!unlocked && window.closeCredentialDialogs) window.closeCredentialDialogs();
       agentConnected = unlocked;
+      if (!unlocked) {
+        document.getElementById("compute-panel").hidden = true;
+        document.getElementById("compute-list").replaceChildren();
+        document.getElementById("compute-feed").replaceChildren();
+        document.getElementById("compute-workers").replaceChildren();
+        computeGeneration++;
+        computeSession++;
+        computeSignature = "";
+        document.getElementById("compute-result").textContent = "";
+        document.getElementById("compute-token").close();
+        document.getElementById("compute-secret").value = "";
+      }
       document.querySelectorAll("[data-action]").forEach((button) => {
         button.disabled = !unlocked || actionRunning || button.dataset.requiresDns === "true";
       });
@@ -1886,6 +1923,8 @@
         setUnlocked(true);
         setAuthResult("Connected", "ok");
         renderAgent(data);
+        document.getElementById("compute-panel").hidden = !latestCapabilities.workspacesV1;
+        if (latestCapabilities.workspacesV1) loadWorkspaces();
         if (!options.silent) {
           output.textContent = JSON.stringify(data, null, 2);
         } else if (output.textContent.startsWith("Sign in with")) {
@@ -1893,7 +1932,7 @@
         }
       } catch (error) {
         if (error.status === 401) {
-          if (!window.Clerk?.isSignedIn) localStorage.removeItem("poolctlAgentToken");
+          if (!window.Clerk?.isSignedIn) sessionStorage.removeItem("poolctlAgentToken");
           setAuthResult(window.Clerk?.isSignedIn ? "Activation pending" : "Rejected", "bad");
         } else {
           setAuthResult("Unavailable", "bad");
@@ -2325,15 +2364,17 @@
       setAuthResult("Connecting...");
       try {
         const data = await agentFetch("/status", {}, token);
-        localStorage.setItem("poolctlAgentToken", token);
+        sessionStorage.setItem("poolctlAgentToken", token);
         saveSnapshot(data);
         tokenInput.value = "";
         setUnlocked(true);
         setAuthResult("Connected", "ok");
         renderAgent(data);
+        computePanel.hidden = !latestCapabilities.workspacesV1;
+        if (!computePanel.hidden) loadWorkspaces();
         output.textContent = "Agent unlocked successfully. Hosted operations are enabled for this browser.";
       } catch (error) {
-        localStorage.removeItem("poolctlAgentToken");
+        sessionStorage.removeItem("poolctlAgentToken");
         setUnlocked(false);
         setAuthResult(error.status === 401 ? "Rejected" : "Unavailable", "bad");
         output.textContent = `Agent unlock failed: ${error.message}`;
@@ -2349,7 +2390,7 @@
       closeDeployTokenDialog();
       window.closeCredentialDialogs?.();
       if (clerkReady && window.Clerk?.isSignedIn) await window.Clerk.signOut();
-      localStorage.removeItem("poolctlAgentToken");
+      sessionStorage.removeItem("poolctlAgentToken");
       tokenInput.value = "";
       recoveryVisible = false;
       setUnlocked(false);
@@ -2367,6 +2408,128 @@
         setButtonLoading(refresh, false);
       }
     }
+
+    const computePanel = document.getElementById("compute-panel");
+    const computeResult = document.getElementById("compute-result");
+    const computeDialog = document.getElementById("compute-token");
+    const computeSecret = document.getElementById("compute-secret");
+    computeDialog.addEventListener("close", () => { computeSecret.value = ""; });
+
+    let computeGeneration = 0;
+    let computeSession = 0;
+    let computeSignature = "";
+    function computeText(tag, text, className) {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      if (className) el.className = className;
+      return el;
+    }
+    async function loadWorkspaces() {
+      const generation = ++computeGeneration;
+      try {
+        const data = await agentFetch("/workspaces");
+        if (computePanel.hidden || generation !== computeGeneration) return;
+        const signature = JSON.stringify(data);
+        if (signature === computeSignature) return;
+        computeSignature = signature;
+        const select = document.querySelector("#compute-create select");
+        const previous = select.value;
+        document.getElementById("compute-workers").replaceChildren(...(data.workers || []).map(worker => {
+          const held = data.workspaces.filter(ws => ws.slot?.node === worker.node).length;
+          return computeText("span",worker.node + " · " + worker.architecture + " · " + worker.status + " · " + held + "/" + worker.slots + " reserved","pill " + (worker.status === "ready" ? "ok" : "warn"));
+        }));
+        const arches = [...new Set((data.slots || [{architecture:"arm64"}]).map(slot => slot.architecture || "arm64"))];
+        select.replaceChildren(...arches.map(arch => new Option(arch, arch)));
+        if (arches.includes(previous)) select.value = previous;
+        document.getElementById("compute-count").textContent = "Reservations · " + data.workspaces.length;
+        const events = [...data.workspaces, ...(data.released || [])].flatMap(ws => (ws.events || []).map(e => ({...e, name:ws.name})));
+        events.sort((a,b) => Date.parse(b.at)-Date.parse(a.at));
+        const feed=document.getElementById("compute-feed");
+        feed.replaceChildren(...events.slice(0,60).map(e => {
+          const li=computeText("li", e.name + " · " + e.text);
+          li.append(computeText("time", new Date(e.at).toLocaleString()));
+          return li;
+        }));
+        if (!events.length) feed.append(computeText("li","No recorded activity."));
+        const list = document.getElementById("compute-list");
+        list.replaceChildren();
+        for (const ws of data.workspaces) {
+          const row=computeText("article","","compute-row");
+          const title=computeText("div","","compute-title");
+          const phase=ws.runs?.at(-1)?.phase || ws.phase;
+          title.append(computeText("strong",ws.name),computeText("span",ws.phase==="releasing" ? "releasing" : phase,"pill " + (ws.message || phase==="failed" ? "warn" : "plain")));
+          row.append(title,computeText("small",[ws.architecture || "arm64",ws.slot?.node || "Awaiting placement",ws.slot && (ws.slot.cpuMHz+" MHz / "+ws.slot.memoryMB+" MiB"),ws.requester,ws.message].filter(Boolean).join(" · ")));
+          const actions=computeText("div","","compute-actions");
+          row.append(actions);
+          for (const action of ["Inspect", "Run", "Pause", "Rotate token", "Release"]) {
+            const button = document.createElement("button");
+            button.textContent = action;
+            button.onclick = async () => {
+              const session = computeSession;
+              const path = "/workspaces/" + encodeURIComponent(ws.id);
+              button.disabled = true;
+              try {
+                let result;
+                if (action === "Inspect") result = await agentFetch(path);
+                if (action === "Run") {
+                  const command = window.prompt("Command to run in this workspace");
+                  if (!command) return;
+                  result = await agentFetch(path + "/runs", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), command }) });
+                }
+                if (action === "Pause") {
+                  if (!window.confirm("Stop the current command and keep the workspace files?")) return;
+                  result = await agentFetch(path + "/pause", { method: "POST" });
+                }
+                if (action === "Rotate token") {
+                  if (!window.confirm("Replace the credential for " + ws.name + "?")) return;
+                  result = await agentFetch(path + "/token", { method: "POST" });
+                  if (!computePanel.hidden && session === computeSession) {
+                    computeSecret.value = ws.id + "\n" + result.token;
+                    computeDialog.showModal();
+                  }
+                }
+                if (action === "Release") {
+                  if (!window.confirm("Release " + ws.name + " and permanently delete its files?")) return;
+                  result = await agentFetch(path, { method: "DELETE" });
+                }
+                if (session !== computeSession || computePanel.hidden) return;
+                computeResult.textContent = [result.workspace.name + " · " + result.workspace.phase, result.workspace.id, result.workspace.message, result.workspace.cleanup && ["Cleanup " + result.workspace.cleanup.phase, result.workspace.cleanup.reason, result.workspace.cleanup.output].filter(Boolean).join("\n"), ...(result.workspace.runs || []).map(r => [r.id + " · " + r.phase, r.exitCode != null ? "Exit " + r.exitCode : "",r.reason,r.output].filter(Boolean).join("\n"))].filter(Boolean).join("\n");
+                await loadWorkspaces();
+              } catch (err) { if (!computePanel.hidden && session === computeSession) computeResult.textContent = err.message; }
+              finally { button.disabled = false; }
+            };
+            actions.append(button);
+          }
+          list.append(row);
+        }
+        if (!data.workspaces.length) list.append(computeText("p","No active reservations.","muted"));
+      } catch (err) {
+        if (generation !== computeGeneration || computePanel.hidden) return;
+        if (err.status === 401) setUnlocked(false);
+        else computeResult.textContent = err.message;
+      }
+    }
+    setInterval(() => {
+      if (!document.hidden && !computePanel.hidden && !computeDialog.open && !document.activeElement?.matches("#compute-create input, #compute-create select")) loadWorkspaces();
+    }, 15000);
+    document.getElementById("compute-refresh").onclick = loadWorkspaces;
+    document.getElementById("compute-create").onsubmit = async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const session = computeSession;
+      const button = form.querySelector("button");
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const data = await agentFetch("/workspaces", { method: "POST", body: JSON.stringify({ name: form.elements.workspace.value, architecture: form.elements.architecture.value }) });
+        if (computePanel.hidden || session !== computeSession) return;
+        computeSecret.value = data.workspace.id + "\n" + data.token;
+        computeDialog.showModal();
+        form.reset();
+        await loadWorkspaces();
+      } catch (err) { if (!computePanel.hidden && session === computeSession) computeResult.textContent = err.message; }
+      finally { button.disabled = false; }
+    };
 
     saveToken.addEventListener("click", unlockAgent);
     lockAgent.addEventListener("click", lockAgentSession);

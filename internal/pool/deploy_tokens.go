@@ -12,13 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
 const deployTokensFilename = "deploy-tokens.json"
-
-var fallbackDeployTokenMu sync.Mutex
 
 type LegacyDeployToken struct {
 	App   string
@@ -47,9 +44,11 @@ type deployTokenFile struct {
 }
 
 func (s Store) InitializeDeployTokens(legacy []LegacyDeployToken) error {
-	mu := s.deployTokenMutex()
-	mu.Lock()
-	defer mu.Unlock()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 
 	path := filepath.Join(s.dir, deployTokensFilename)
 	if _, err := os.Stat(path); err == nil {
@@ -94,11 +93,13 @@ func (s Store) InitializeDeployTokens(legacy []LegacyDeployToken) error {
 }
 
 func (s Store) MintDeployToken(app, label string) (string, DeployTokenMetadata, error) {
-	mu := s.deployTokenMutex()
-	mu.Lock()
-	defer mu.Unlock()
+	lock, err := s.lock()
+	if err != nil {
+		return "", DeployTokenMetadata{}, err
+	}
+	defer lock.Close()
 
-	cfg, _, err := s.Load()
+	cfg, _, err := s.load()
 	if err != nil {
 		return "", DeployTokenMetadata{}, err
 	}
@@ -152,9 +153,11 @@ func (s Store) MintDeployToken(app, label string) (string, DeployTokenMetadata, 
 }
 
 func (s Store) ListDeployTokens(app string) ([]DeployTokenMetadata, error) {
-	mu := s.deployTokenMutex()
-	mu.Lock()
-	defer mu.Unlock()
+	lock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
 	file, err := s.loadDeployTokenFile()
 	if err != nil {
 		return nil, err
@@ -169,9 +172,11 @@ func (s Store) ListDeployTokens(app string) ([]DeployTokenMetadata, error) {
 }
 
 func (s Store) AuthorizeDeployToken(app, plaintext string) (bool, error) {
-	mu := s.deployTokenMutex()
-	mu.Lock()
-	defer mu.Unlock()
+	lock, err := s.lock()
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
 	file, err := s.loadDeployTokenFile()
 	if err != nil {
 		return false, err
@@ -197,9 +202,11 @@ func (s Store) AuthorizeDeployToken(app, plaintext string) (bool, error) {
 }
 
 func (s Store) RevokeDeployToken(app, id string) error {
-	mu := s.deployTokenMutex()
-	mu.Lock()
-	defer mu.Unlock()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	file, err := s.loadDeployTokenFile()
 	if err != nil {
 		return err
@@ -221,9 +228,15 @@ func (s Store) RevokeDeployToken(app, id string) error {
 }
 
 func (s Store) RemoveDeployTokens(app string) error {
-	mu := s.deployTokenMutex()
-	mu.Lock()
-	defer mu.Unlock()
+	lock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return s.removeDeployTokens(app)
+}
+
+func (s Store) removeDeployTokens(app string) error {
 	if _, err := os.Stat(filepath.Join(s.dir, deployTokensFilename)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -277,44 +290,7 @@ func (s Store) writeDeployTokenFile(file deployTokenFile) error {
 		return fmt.Errorf("encode deploy token store: %w", err)
 	}
 	raw = append(raw, '\n')
-	temporary, err := os.CreateTemp(s.dir, ".deploy-tokens-*")
-	if err != nil {
-		return fmt.Errorf("create temporary deploy token store: %w", err)
-	}
-	temporaryName := temporary.Name()
-	removeTemporary := true
-	defer func() {
-		if removeTemporary {
-			_ = os.Remove(temporaryName)
-		}
-	}()
-	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("secure temporary deploy token store: %w", err)
-	}
-	if _, err := temporary.Write(raw); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write temporary deploy token store: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("sync temporary deploy token store: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close temporary deploy token store: %w", err)
-	}
-	if err := os.Rename(temporaryName, filepath.Join(s.dir, deployTokensFilename)); err != nil {
-		return fmt.Errorf("replace deploy token store: %w", err)
-	}
-	removeTemporary = false
-	return nil
-}
-
-func (s Store) deployTokenMutex() *sync.Mutex {
-	if s.tokenMu != nil {
-		return s.tokenMu
-	}
-	return &fallbackDeployTokenMu
+	return s.replaceFile(deployTokensFilename, raw)
 }
 
 func randomDeployTokenPart(size int) (string, error) {

@@ -21,6 +21,7 @@ import (
 // applied version gets an immutable variable at its task's exact identity path.
 // Neither editing a draft nor rotating a connection can restart a workload.
 type credentialVersion struct {
+	ReplacesLegacy   bool     `json:"replacesLegacy,omitempty"`
 	ID               string   `json:"id"`
 	DraftRevision    string   `json:"draftRevision"`
 	Keys             []string `json:"keys"`
@@ -48,12 +49,13 @@ type nomadVariable struct {
 	ModifyIndex uint64
 }
 type credentialMetadata struct {
-	Keys     []string           `json:"keys"`
-	Registry string             `json:"registry"`
-	Revision string             `json:"revision"`
-	Active   *credentialVersion `json:"active,omitempty"`
-	Previous *credentialVersion `json:"previous,omitempty"`
-	Pending  bool               `json:"pending"`
+	RegistryRevision string             `json:"registryRevision,omitempty"`
+	Keys             []string           `json:"keys"`
+	Registry         string             `json:"registry"`
+	Revision         string             `json:"revision"`
+	Active           *credentialVersion `json:"active,omitempty"`
+	Previous         *credentialVersion `json:"previous,omitempty"`
+	Pending          bool               `json:"pending"`
 }
 type registryMetadata struct {
 	Name     string `json:"name"`
@@ -86,15 +88,31 @@ func (s *server) readCredentialRecord(ctx context.Context, path string, result a
 	return v.ModifyIndex, nil
 }
 func (s *server) writeCredentialRecord(ctx context.Context, path string, index uint64, value any) error {
-	raw, err := json.Marshal(value)
+	raw, err := credentialRecordBytes(value)
 	if err != nil {
-		return errors.New("cannot encode credential record")
-	}
-	if len(raw) > 48000 {
-		return errors.New("credential record exceeds 48 KB")
+		return err
 	}
 	return s.secretRequest(ctx, "PUT", fmt.Sprintf("/v1/var/%s?cas=%d", path, index), nomadVariable{Path: path, Items: map[string]string{"document": string(raw)}}, nil)
 }
+func credentialRecordBytes(value any) ([]byte, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, errors.New("cannot encode credential record")
+	}
+	if len(raw) > 48000 {
+		return nil, errors.New("credential record exceeds 48 KB")
+	}
+	return raw, nil
+}
+
+type credentialConfirmation struct {
+	Revision         string `json:"revision"`
+	RegistryRevision string `json:"registryRevision,omitempty"`
+	PreviousID       string `json:"previousId,omitempty"`
+}
+
+var errCredentialChanged = errors.New("Credentials changed; reopen the dialog and review before deployment")
+
 func (s *server) credentialDocument(ctx context.Context, name string) (credentialDocument, uint64, error) {
 	d := credentialDocument{Values: map[string]string{}}
 	index, err := s.readCredentialRecord(ctx, draftPath(name), &d)
@@ -151,8 +169,10 @@ func (s *server) handleAppCredentials(w http.ResponseWriter, r *http.Request, na
 	if !s.credentialAccess(w, r) {
 		return
 	}
-	s.deployMu.Lock()
-	defer s.deployMu.Unlock()
+	if r.Method != http.MethodGet {
+		s.deployMu.Lock()
+		defer s.deployMu.Unlock()
+	}
 	cfg, _, err := s.store.Load()
 	if err != nil {
 		writeJSON(w, 500, response{Error: "Cannot load applications"})
@@ -168,7 +188,16 @@ func (s *server) handleAppCredentials(w http.ResponseWriter, r *http.Request, na
 			writeJSON(w, 405, response{Error: "method not allowed"})
 			return
 		}
-		output, err := s.deployCredentials(r.Context(), cfg, app, operation == "rollback")
+		var confirmed credentialConfirmation
+		if decodeCredentialRequest(w, r, &confirmed) != nil || confirmed.Revision == "" {
+			writeJSON(w, 400, response{Error: "Review the saved credentials and send their revision before deployment"})
+			return
+		}
+		output, err := s.deployCredentials(r.Context(), cfg, app, operation == "rollback", confirmed)
+		if errors.Is(err, errCredentialChanged) {
+			writeJSON(w, 409, response{Error: err.Error()})
+			return
+		}
 		if err != nil {
 			writeJSON(w, 500, response{Error: err.Error(), Output: output})
 			return
@@ -218,54 +247,49 @@ func (s *server) handleAppCredentials(w http.ResponseWriter, r *http.Request, na
 			}
 		}
 		if req.Registry != nil {
-			if *req.Registry != "" {
-				catalog, _, e := s.registryCatalog(r.Context())
-				if e != nil {
-					writeJSON(w, 500, response{Error: e.Error()})
-					return
-				}
-				registry, exists := catalog[*req.Registry]
-				if !exists || !strings.HasPrefix(app.Image, registry.Host+"/") {
-					writeJSON(w, 400, response{Error: "Select a saved connection matching the image registry"})
-					return
-				}
-			}
 			d.Registry = *req.Registry
 		}
-		if len(d.Values) > 0 && app.SecretEnv {
-			writeJSON(w, 400, response{Error: "Disable the legacy file mount in Edit before opting into managed environment secrets"})
-			return
-		}
 		d.Revision = freshCredentialID()
-		if err := s.writeCredentialRecord(r.Context(), draftPath(name), index, d); err != nil {
-			writeJSON(w, 500, response{Error: err.Error()})
-			return
-		}
-		log.Printf("credential_audit action=save_draft app=%s revision=%s", name, d.Revision)
 	case "GET":
 	default:
 		writeJSON(w, 405, response{Error: "method not allowed"})
 		return
 	}
 	pending := d.Active == nil && d.Revision != "" || d.Active != nil && d.Active.DraftRevision != d.Revision
+	registryRevision := ""
 	if d.Registry != "" {
 		c, _, e := s.registryCatalog(r.Context())
 		if e != nil {
 			writeJSON(w, 500, response{Error: e.Error()})
 			return
 		}
-		if d.Active == nil || d.Active.RegistryRevision != c[d.Registry].Revision {
+		connection, exists := c[d.Registry]
+		if r.Method == "PUT" && (!exists || !strings.HasPrefix(app.Image, connection.Host+"/")) {
+			writeJSON(w, 400, response{Error: "Select a saved connection matching the image registry"})
+			return
+		}
+		registryRevision = connection.Revision
+		if d.Active == nil || d.Active.RegistryRevision != registryRevision {
 			pending = true
 		}
 	}
-	writeJSON(w, 200, response{OK: true, Credentials: &credentialMetadata{Keys: credentialKeys(d.Values), Registry: d.Registry, Revision: d.Revision, Active: d.Active, Previous: d.Previous, Pending: pending}})
+	if r.Method == "PUT" {
+		if err := s.writeCredentialRecord(r.Context(), draftPath(name), index, d); err != nil {
+			writeJSON(w, 500, response{Error: err.Error()})
+			return
+		}
+		log.Printf("credential_audit action=save_draft app=%s revision=%s", name, d.Revision)
+	}
+	writeJSON(w, 200, response{OK: true, Credentials: &credentialMetadata{RegistryRevision: registryRevision, Keys: credentialKeys(d.Values), Registry: d.Registry, Revision: d.Revision, Active: d.Active, Previous: d.Previous, Pending: pending}})
 }
 func (s *server) handleRegistries(w http.ResponseWriter, r *http.Request) {
 	if !s.credentialAccess(w, r) {
 		return
 	}
-	s.deployMu.Lock()
-	defer s.deployMu.Unlock()
+	if r.Method == "PUT" || r.Method == "DELETE" {
+		s.deployMu.Lock()
+		defer s.deployMu.Unlock()
+	}
 	catalog, index, err := s.registryCatalog(r.Context())
 	if err != nil {
 		writeJSON(w, 500, response{Error: err.Error()})
@@ -366,7 +390,7 @@ func (s *server) handleRegistries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, response{OK: true, Output: "Registry connection saved. Running apps are unchanged; apply credentials per app to use a rotated connection."})
 }
 
-var ghcrImagePattern = regexp.MustCompile(`^ghcr\.io/[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})?$`)
+var ghcrImagePattern = regexp.MustCompile(`^ghcr\.io/[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
 
 func testGHCRPull(ctx context.Context, c registryConnection, image string) error {
 	// Fixed HTTPS endpoints and no redirects prevent credential exfiltration/SSRF.
@@ -420,6 +444,17 @@ func (s *server) deleteAppCredentials(ctx context.Context, name string) error {
 	if s.secretRequest == nil {
 		return nil
 	}
+	if err := s.pruneRuntimeVersions(ctx, name, nil, nil); err != nil {
+		return err
+	}
+	if err := s.secretRequest(ctx, "DELETE", "/v1/var/"+draftPath(name), nil, nil); err != nil && !errors.Is(err, errNomadMissing) {
+		return err
+	}
+	log.Printf("credential_audit action=delete_app_credentials app=%s", name)
+	return nil
+}
+
+func (s *server) pruneRuntimeVersions(ctx context.Context, name string, active, previous *credentialVersion) error {
 	prefix := "nomad/jobs/" + name + "/web/app-"
 	var variables []nomadVariable
 	if err := s.secretRequest(ctx, "GET", "/v1/vars?prefix="+url.QueryEscape(prefix), nil, &variables); err != nil {
@@ -430,6 +465,9 @@ func (s *server) deleteAppCredentials(ctx context.Context, name string) error {
 		if !strings.HasPrefix(v.Path, prefix) || len(suffix) != 32 {
 			continue
 		}
+		if (active != nil && suffix == active.ID) || (previous != nil && suffix == previous.ID) {
+			continue
+		}
 		if _, err := hex.DecodeString(suffix); err != nil {
 			continue
 		}
@@ -437,9 +475,5 @@ func (s *server) deleteAppCredentials(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	if err := s.secretRequest(ctx, "DELETE", "/v1/var/"+draftPath(name), nil, nil); err != nil && !errors.Is(err, errNomadMissing) {
-		return err
-	}
-	log.Printf("credential_audit action=delete_app_credentials app=%s", name)
 	return nil
 }

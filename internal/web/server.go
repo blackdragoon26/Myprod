@@ -25,11 +25,12 @@ import (
 const defaultAddr = "127.0.0.1:8088"
 
 type server struct {
-	addr     string
-	store    pool.Store
-	exe      string
-	cwd      string
-	password string
+	addr      string
+	store     pool.Store
+	exe       string
+	cwd       string
+	password  string
+	localCSRF string
 
 	mu       sync.Mutex
 	sessions map[string]string
@@ -96,12 +97,13 @@ func Serve(storeDir string, args []string) error {
 	}
 
 	s := &server{
-		addr:     addr,
-		store:    pool.NewStore(storeDir),
-		exe:      exe,
-		cwd:      cwd,
-		password: os.Getenv("POOLCTL_WEB_PASSWORD"),
-		sessions: make(map[string]string),
+		addr:      addr,
+		store:     pool.NewStore(storeDir),
+		exe:       exe,
+		cwd:       cwd,
+		password:  os.Getenv("POOLCTL_WEB_PASSWORD"),
+		sessions:  make(map[string]string),
+		localCSRF: randomToken(),
 	}
 	if s.password == "" && !isLoopbackAddr(addr) {
 		return errors.New("POOLCTL_WEB_PASSWORD is required when binding poolctl web outside localhost")
@@ -119,7 +121,22 @@ func Serve(storeDir string, args []string) error {
 	} else {
 		fmt.Println("auth: password protected")
 	}
-	return http.ListenAndServe(addr, securityHeaders(mux))
+	handler := http.NewCrossOriginProtection().Handler(mux)
+	if s.password == "" {
+		next := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host := r.Host
+			if _, _, err := net.SplitHostPort(host); err != nil {
+				host = net.JoinHostPort(strings.Trim(host, "[]"), "80")
+			}
+			if !isLoopbackAddr(host) {
+				http.Error(w, "local dashboard requires a loopback host", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	return http.ListenAndServe(addr, securityHeaders(handler))
 }
 
 func (s *server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -438,7 +455,7 @@ func (s *server) runCommand(ctx context.Context, args ...string) (string, error)
 
 func (s *server) auth(r *http.Request) (bool, string) {
 	if s.password == "" {
-		return true, "local"
+		return s.localCSRF != "", s.localCSRF
 	}
 	cookie, err := r.Cookie("poolctl_session")
 	if err != nil {
@@ -469,9 +486,7 @@ func (s *server) createSession(w http.ResponseWriter) {
 
 func randomToken() string {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
+	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
@@ -480,7 +495,7 @@ func isLoopbackAddr(addr string) bool {
 	if err != nil {
 		return false
 	}
-	if host == "localhost" || host == "" {
+	if host == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)

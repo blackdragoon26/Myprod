@@ -28,6 +28,7 @@ const (
 )
 
 type server struct {
+	compute       *workspaceManager
 	addr          string
 	store         pool.Store
 	token         string
@@ -57,6 +58,7 @@ type nomadJobStatus struct {
 	Allocations []struct {
 		ID               string `json:"ID"`
 		EvalID           string `json:"EvalID"`
+		DeploymentID     string `json:"DeploymentID"`
 		JobID            string `json:"JobID"`
 		NodeName         string `json:"NodeName"`
 		ClientStatus     string `json:"ClientStatus"`
@@ -86,6 +88,7 @@ type response struct {
 }
 
 type agentCapabilities struct {
+	WorkspacesV1          bool `json:"workspacesV1"`
 	AppSecretsV1          bool `json:"appSecretsV1"`
 	RegistryConnectionsV1 bool `json:"registryConnectionsV1"`
 	ManagedAppLifecycleV2 bool `json:"managedAppLifecycleV2"`
@@ -212,6 +215,19 @@ func Serve(args []string) error {
 	}
 
 	mux := http.NewServeMux()
+	if path := os.Getenv("POOLCTL_COMPUTE_CONFIG"); path != "" {
+		s.compute, err = loadCompute(path, storeDir)
+		if err != nil {
+			return fmt.Errorf("cannot start configured workspace scheduler: %w", err)
+		} else {
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); s.scheduleWorkspaces(ctx) }()
+			defer func() { cancel(); <-done; s.compute.writer.Close() }()
+		}
+	}
+	mux.HandleFunc("/__poolctl/api/workspaces", s.handleWorkspace)
+	mux.HandleFunc("/__poolctl/api/workspaces/", s.handleWorkspace)
 	if os.Getenv("POOLCTL_MANAGED_CREDENTIALS") == "true" {
 		s.secretRequest, err = newNomadSecretClient()
 		if err != nil {
@@ -230,7 +246,8 @@ func Serve(args []string) error {
 	mux.HandleFunc("/__poolctl/api/smoke", s.handleSmoke)
 
 	fmt.Printf("poolctl agent listening on http://%s\n", addr)
-	return http.ListenAndServe(addr, withHeaders(mux))
+	httpServer := &http.Server{Addr: addr, Handler: withHeaders(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, ReadTimeout: 2 * time.Minute}
+	return httpServer.ListenAndServe()
 }
 
 func (s *server) handleP4LensDeploy(w http.ResponseWriter, r *http.Request) {
@@ -320,6 +337,11 @@ func (s *server) deployAppImage(ctx context.Context, appName, image string) (out
 	if err := pool.WriteRendered(tmpDir, []pool.RenderedFile{file}); err != nil {
 		return "", err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 	out, err := s.nomad(ctx, "job", "run", "-detach", tmpDir+"/"+file.Path)
 	if err != nil {
 		return out, err
@@ -332,11 +354,7 @@ func (s *server) deployAppImage(ctx context.Context, appName, image string) (out
 	if err != nil {
 		return out + "\nDeployment was submitted, but verification failed:\n" + statusOut, err
 	}
-	if err := s.store.SetAppImage(app.Name, image); err != nil {
-		return out, fmt.Errorf("persist deployed image: %w", err)
-	}
-	state.SetApp(app.Name, placement, "deployed")
-	if err := s.store.SaveState(state); err != nil {
+	if err := s.store.RecordAppDeployment(app.Name, placement, image); err != nil {
 		return out, err
 	}
 	return out + "\nVerified Nomad job status:\n" + statusOut, nil
@@ -418,6 +436,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Resources: s.readNodeResources(r.Context()),
 		DNS:       s.dnsCapability(),
 		Capabilities: agentCapabilities{
+			WorkspacesV1:          s.compute != nil,
 			AppSecretsV1:          s.secretRequest != nil,
 			RegistryConnectionsV1: s.secretRequest != nil,
 			ManagedAppLifecycleV2: true,
@@ -549,6 +568,20 @@ func (s *server) handleApp(w http.ResponseWriter, r *http.Request) {
 	app.AllowWorkers = false
 	s.deployMu.Lock()
 	defer s.deployMu.Unlock()
+	if s.secretRequest != nil {
+		d, _, err := s.credentialDocument(r.Context(), name)
+		if err != nil {
+			writeJSON(w, 503, response{Error: "Cannot verify applied credentials"})
+			return
+		}
+		if d.Active != nil {
+			app.Name = name
+			if _, err := withCredentialVersion(pool.Config{Apps: []pool.App{app}}, name, d.Active); err != nil {
+				writeJSON(w, 400, response{Error: err.Error()})
+				return
+			}
+		}
+	}
 	if err := s.store.UpdateApp(name, app); err != nil {
 		writeJSON(w, http.StatusBadRequest, response{OK: false, Error: err.Error()})
 		return
@@ -650,7 +683,7 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		Name   string `json:"name"`
 		Value  string `json:"value"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, response{OK: false, Error: err.Error()})
 		return
 	}
@@ -732,6 +765,11 @@ func (s *server) runAction(ctx context.Context, action, name, value string) (res
 		if err := pool.WriteRendered(tmpDir, []pool.RenderedFile{file}); err != nil {
 			return "", err
 		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
 		out, err := s.nomad(ctx, "job", "run", "-detach", tmpDir+"/"+file.Path)
 		if err != nil {
 			return out, err
@@ -744,8 +782,7 @@ func (s *server) runAction(ctx context.Context, action, name, value string) (res
 		if statusErr != nil {
 			return out + "\nDeployment was submitted, but verification failed:\n" + statusOut, statusErr
 		}
-		state.SetApp(app.Name, placement, "deployed")
-		if err := s.store.SaveState(state); err != nil {
+		if err := s.store.RecordAppDeployment(app.Name, placement, ""); err != nil {
 			return out, err
 		}
 		return out + "\nVerified Nomad job status:\n" + statusOut, nil
@@ -755,7 +792,7 @@ func (s *server) runAction(ctx context.Context, action, name, value string) (res
 		}
 		s.deployMu.Lock()
 		defer s.deployMu.Unlock()
-		cfg, state, err := s.store.Load()
+		cfg, _, err := s.store.Load()
 		if err != nil {
 			return "", err
 		}
@@ -767,11 +804,11 @@ func (s *server) runAction(ctx context.Context, action, name, value string) (res
 		if app.ManagedCredentials && s.secretRequest == nil {
 			return "", errors.New("Enable managed credentials before deleting this app")
 		}
-		if state.Apps[name].Status == "deployed" || app.ManagedCredentials {
-			output, err = s.nomad(ctx, "job", "stop", "-purge", name)
-			if err != nil {
-				return output, fmt.Errorf("stop deployed app before deletion: %w", err)
-			}
+		if _, markerErr := os.Stat(s.store.CredentialDeploymentMarker(name)); !errors.Is(markerErr, os.ErrNotExist) {
+			return "", errors.New("Reconcile the unfinished credential deployment before deleting this application")
+		}
+		if err := s.purgeExactAppJob(ctx, name); err != nil {
+			return "", fmt.Errorf("stop application before deletion: %w", err)
 		}
 		if err := s.deleteAppCredentials(ctx, name); err != nil {
 			return output, fmt.Errorf("workload stopped but credential cleanup failed: %w", err)
@@ -1026,10 +1063,19 @@ func deploymentVerified(raw []byte, jobName, expectedNode, evalID string) (bool,
 		}
 		statuses = []nomadJobStatus{status}
 	}
+	// Nomad may schedule later batches under another evaluation in the same deployment.
+	deployments := map[string]bool{}
+	for _, status := range statuses {
+		for _, a := range status.Allocations {
+			if a.JobID == jobName && a.EvalID == evalID && a.DeploymentID != "" {
+				deployments[a.DeploymentID] = true
+			}
+		}
+	}
 	seen := 0
 	for _, status := range statuses {
 		for _, allocation := range status.Allocations {
-			if allocation.JobID != jobName || (evalID != "" && allocation.EvalID != evalID) {
+			if allocation.JobID != jobName || (evalID != "" && allocation.EvalID != evalID && !deployments[allocation.DeploymentID]) {
 				continue
 			}
 			seen++
@@ -1095,6 +1141,10 @@ func (s *server) readNodeResources(ctx context.Context) []nodeResource {
 	resources := make([]nodeResource, 0, len(nodes))
 	for _, node := range nodes {
 		item := nodeResource{Name: node.Name, Status: node.Status}
+		if node.Status == "down" || node.Status == "disconnected" {
+			resources = append(resources, item)
+			continue
+		}
 		statsCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		out, statsErr := s.nomad(statsCtx, "operator", "api", "/v1/client/stats?node_id="+node.ID)
 		cancel()
@@ -1191,7 +1241,11 @@ func (s *server) authorized(w http.ResponseWriter, r *http.Request) bool {
 		w.WriteHeader(http.StatusNoContent)
 		return false
 	}
-	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || got == "" {
+		writeJSON(w, http.StatusUnauthorized, response{Error: "unauthorized"})
+		return false
+	}
 	if s.token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1 {
 		return true
 	}
@@ -1207,7 +1261,11 @@ func (s *server) authorizedAppDeploy(w http.ResponseWriter, r *http.Request, app
 		w.WriteHeader(http.StatusNoContent)
 		return false
 	}
-	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || got == "" {
+		writeJSON(w, http.StatusUnauthorized, response{Error: "unauthorized"})
+		return false
+	}
 	if s.token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1 {
 		return true
 	}
@@ -1263,8 +1321,12 @@ func runSmokes(ctx context.Context, cfg pool.Config) []check {
 		if app.Domain == "" {
 			continue
 		}
-		checks = append(checks, smoke(ctx, "HTTP", "http://"+app.Domain+"/"))
-		checks = append(checks, smoke(ctx, "HTTPS", "https://"+app.Domain+"/"))
+		path := app.HealthPath
+		if path == "" {
+			path = "/"
+		}
+		checks = append(checks, smoke(ctx, "HTTP", "http://"+app.Domain+path))
+		checks = append(checks, smoke(ctx, "HTTPS", "https://"+app.Domain+path))
 	}
 	return checks
 }
@@ -1349,7 +1411,7 @@ func writeJSON(w http.ResponseWriter, status int, body response) {
 func withHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin == "https://control.sankalpjha.dev" || origin == "https://myprod-control.vercel.app" || origin == "http://localhost:3000" || origin == "http://127.0.0.1:3000" {
+		if origin == "https://control.sankalpjha.dev" || origin == "https://myprod-control.vercel.app" || (os.Getenv("POOLCTL_LOCAL_DASHBOARD") == "true" && (origin == "http://localhost:3000" || origin == "http://127.0.0.1:3000")) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 		}
@@ -1366,5 +1428,5 @@ func isLoopback(addr string) bool {
 		return false
 	}
 	ip := net.ParseIP(host)
-	return host == "localhost" || host == "" || (ip != nil && ip.IsLoopback())
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }

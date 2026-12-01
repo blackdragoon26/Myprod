@@ -1,6 +1,8 @@
 package pool
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -364,13 +366,17 @@ func TestRenderControlPlane(t *testing.T) {
 	if !strings.Contains(bootstrap, "read_nomad_token()") || strings.Contains(bootstrap, "return 1\n}\n\nparse_nomad_secret_id") {
 		t.Fatal("optional token reader should not fail when no token exists")
 	}
+	if !strings.Contains(bootstrap, `if $SUDO test -s "$file"; then`) ||
+		!strings.Contains(bootstrap, `if $SUDO test -f "$POOLCTL_READY_MARKER"; then`) {
+		t.Fatal("bootstrap must check protected token files and the ready marker with elevated privileges")
+	}
 	if !strings.Contains(bootstrap, "empty-token.") || !strings.Contains(bootstrap, "invalid-token.") {
 		t.Fatal("bootstrap should archive empty or invalid Nomad token files")
 	}
 	if !strings.Contains(bootstrap, "nomad_token_can_read_services") {
 		t.Fatal("bootstrap should verify existing Nomad tokens before reusing them")
 	}
-	if !strings.Contains(bootstrap, `NOMAD_TRAEFIK_TOKEN="$token"`) || !strings.Contains(bootstrap, `token="$NOMAD_TRAEFIK_TOKEN"`) {
+	if !strings.Contains(bootstrap, `acl token create -type=client`) || !strings.Contains(bootstrap, `capabilities = ["read-job"]`) || strings.Contains(bootstrap, `NOMAD_TRAEFIK_TOKEN="$existing_token"`) {
 		t.Fatal("bootstrap should pass the verified Nomad token directly into Traefik rendering")
 	}
 	if !strings.Contains(bootstrap, `sed -n 's/.*"SecretID"`) {
@@ -616,5 +622,152 @@ reBAzXk6qSuwYy8Mtle4htQEHDN0kDoRydTcCg0jU0A=
 	got := extractWireGuardKey(raw)
 	if got != "reBAzXk6qSuwYy8Mtle4htQEHDN0kDoRydTcCg0jU0A=" {
 		t.Fatalf("extractWireGuardKey = %q", got)
+	}
+}
+
+func TestStoreStaleWritesPreserveReservations(t *testing.T) {
+	dir := t.TempDir()
+	operator, agent := NewStore(dir), NewStore(dir)
+	if _, err := operator.Init(); err != nil {
+		t.Fatal(err)
+	}
+	_, observed, err := agent.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edit, err := operator.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.SetReserved("oracle-main", "canary")
+	if err := operator.SaveState(edit); err != nil {
+		t.Fatal(err)
+	}
+	observed.SetApp("sample-api", "oracle-main", "deployed")
+	if err := agent.SaveState(observed); err != nil {
+		t.Fatal(err)
+	}
+	observed.SetJoined("oracle-main", true)
+	if err := agent.SaveState(observed); err == nil {
+		t.Fatal("stale edit to reserved node succeeded")
+	}
+	_, latest, err := operator.Load()
+	if err != nil || latest.Nodes["oracle-main"].ReservedFor != "canary" || latest.Apps["sample-api"].Status != "deployed" {
+		t.Fatalf("unexpected state %#v: %v", latest, err)
+	}
+}
+
+func TestConcurrentStoreMutations(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir)
+	if _, err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	const count = 12
+	ready := make(chan struct{})
+	results := make(chan error, count)
+	for i := range count {
+		go func() {
+			other := NewStore(dir)
+			<-ready
+			name := fmt.Sprintf("example-%d", i)
+			results <- other.AddApp(App{Name: name, Image: "ghcr.io/example/app:v1", Domain: name + ".example.com", Port: 8080, PreferNode: "oracle-main"})
+		}()
+	}
+	close(ready)
+	for range count {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, state, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range count {
+		name := fmt.Sprintf("example-%d", i)
+		if _, ok := cfg.FindApp(name); !ok || state.Apps[name].Status != "configured" {
+			t.Fatalf("lost app %s", name)
+		}
+	}
+}
+
+func TestRecoverInterruptedPoolTransaction(t *testing.T) {
+	s := NewStore(t.TempDir())
+	if _, err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, state, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Name = "recovered"
+	state.SetReserved("oracle-main", "recovery")
+	txn := storeTransaction{formatConfig(cfg), formatState(state)}
+	raw, err := json.Marshal(txn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.replaceFile(transactionFile, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.replaceFile("config.yaml", []byte(txn.Config)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, state, err = s.Load()
+	if err != nil || cfg.Name != "recovered" || state.Nodes["oracle-main"].ReservedFor != "recovery" {
+		t.Fatal("pair not recovered", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, transactionFile)); !os.IsNotExist(err) {
+		t.Fatal("pending transaction not cleared", err)
+	}
+}
+
+func TestEditingDeployedAppPreservesPlacement(t *testing.T) {
+	s := NewStore(t.TempDir())
+	if _, err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, state, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := cfg.FindApp("sample-api")
+	state.SetApp(app.Name, "actual-worker", "deployed")
+	if err := s.SaveState(state); err != nil {
+		t.Fatal(err)
+	}
+	app.HealthPath = "/new:"
+	if err := s.UpdateApp(app.Name, app); err != nil {
+		t.Fatal(err)
+	}
+	cfg, state, err = s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, _ := cfg.FindApp(app.Name)
+	if state.Apps[app.Name].Node != "actual-worker" || state.Apps[app.Name].Status != "deployed" || edited.HealthPath != "/new:" {
+		t.Fatal("editing changed deployment status or lost health path")
+	}
+}
+
+func TestOrdinaryEnvironmentIsValidatedAgainBeforeRendering(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.Init(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"build-${name}", "build-$${name}", "%{raw}"} {
+		cfg.Apps[0].Env = map[string]string{"ORDINARY": value}
+		if _, err := RenderAppJob(cfg, cfg.Apps[0].Name); err == nil {
+			t.Errorf("accepted template-shaped value %q", value)
+		}
+	}
+	cfg.Apps[0].Env = map[string]string{"ORDINARY": "price $5 and 10%"}
+	if _, err := RenderAppJob(cfg, cfg.Apps[0].Name); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -24,6 +24,7 @@ credential from a screenshot.
 
 | Work | Required document |
 | --- | --- |
+| Agent compute workspace enrollment, detached runs, pause and release | [`compute-workspaces.md`](compute-workspaces.md) |
 | Human sign-in, OTP, Clerk, passkeys, recovery | [`operator-authentication.md`](operator-authentication.md) |
 | Dashboard or Oracle agent deployment | [`deployment.md`](deployment.md) |
 | App registration, edit, image update, env, deploy | [`application-onboarding.md`](application-onboarding.md) |

@@ -60,6 +60,11 @@ func newNomadSecretClient() (nomadRequest, error) {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return fmt.Errorf("Nomad request failed (HTTP %d); no credential values returned", resp.StatusCode)
 		}
+		if tail, ok := result.(*computeLog); ok {
+			data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			*tail = computeLog(data)
+			return err
+		}
 		if result != nil {
 			if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(result); err != nil {
 				return errors.New("invalid Nomad response")

@@ -1,0 +1,73 @@
+#!/bin/sh
+set -eu
+locked=false
+if test "$1" = locked; then locked=true; shift; fi
+cd /runtime/workspace
+# The operator seeds this root-owned marker on a size-limited filesystem.
+# Refuse stale aliases, ordinary directories on the allocation disk, or a
+# missing mount. A user command can write only below data/.
+test "$(stat -c '%u:%a' .)" = 0:755
+test "$(cat .poolctl-slot)" = "$2"
+test "$(stat -c %d .)" != "$(stat -c %d /)"
+for path in /alloc /local; do
+    if test -d "$path"; then test "$(stat -c %d .)" != "$(stat -c %d "$path")"; fi
+done
+blocks=$(stat -f -c %b .)
+size=$(stat -f -c %S .)
+test "$blocks" -gt 0 && test "$blocks" -le "$((8589934592 / size))"
+if test "$locked" = false; then
+    # Keep the lock in PID 1 through signal forwarding and child exit.
+    exec 9>.gate
+    flock --exclusive --nonblock 9
+    exec /usr/bin/tini -g -- "$0" locked "$@"
+fi
+exec 9>&-
+# A delayed submission cannot acquire this volume after its workspace released it.
+mkdir -p .retired
+case "$1" in
+  fence)
+    # The gate excludes any still-running command. Persist its original job ID
+    # before acknowledging cancellation, so even a delayed dispatch cannot run.
+    test ! -e ".retired/$3"
+    if test ! -e .lease; then
+        test ! -e data
+        (set -C; printf '%s\n' "$3" > .lease)
+    fi
+    test "$(cat .lease)" = "$3"
+    mkdir -p ".executed/$4"
+    sync -f .
+    ;;
+  scrub)
+    if test -f .lease; then test "$(cat .lease)" = "$3"; fi
+    for dir in data tmp; do
+        if test -d "$dir"; then find "$dir" -xdev -depth -delete; fi
+    done
+    test ! -e data
+    if test -d .executed; then find .executed -xdev -depth -delete; fi
+    touch ".retired/$3"
+    rm -f .lease
+    sync -f .
+    ;;
+  run)
+    test ! -e ".retired/$3"
+    if test ! -f .lease; then
+        test ! -e data
+        # Atomic first-owner claim. Only the trusted launcher can write here.
+        (set -C; printf '%s\n' "$3" > .lease)
+    fi
+    test "$(cat .lease)" = "$3"
+    mkdir -p .executed
+    claim=".executed/${5:-${NOMAD_JOB_ID:?missing job id}}"
+    if test -d "$claim"; then echo "Execution ID already claimed" >&2; exit 125; fi
+    mkdir "$claim"
+    sync -f .executed
+    mkdir -p data tmp
+    chmod 1777 tmp
+    chown 65534:65534 data
+    cd /
+    exec env -i HOME=/workspace/data PATH=/usr/local/bin:/usr/bin:/bin TMPDIR=/tmp \
+      /usr/sbin/chroot --userspec=65534:65534 --groups=65534 /runtime /bin/sh -c \
+      'chmod u+rwx /workspace/data && cd /workspace/data && exec /bin/sh -c "$1"' sh "$(printf '%s' "$4" | base64 -d)"
+    ;;
+  *) exit 64 ;;
+esac

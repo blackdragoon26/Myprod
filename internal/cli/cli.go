@@ -282,7 +282,7 @@ func app(store pool.Store, args []string) error {
 }
 
 func deployApp(store pool.Store, appName string) error {
-	cfg, state, err := store.Load()
+	cfg, _, err := store.Load()
 	if err != nil {
 		return err
 	}
@@ -311,8 +311,7 @@ func deployApp(store pool.Store, appName string) error {
 	if placement == "" {
 		placement = node.Name
 	}
-	state.SetApp(app.Name, placement, "deployed")
-	return store.SaveState(state)
+	return store.RecordAppDeployment(app.Name, placement, "")
 }
 
 func guard(store pool.Store, args []string) error {
@@ -327,7 +326,7 @@ func guard(store pool.Store, args []string) error {
 	result := pool.CheckGuard(cfg, state)
 	if len(result.Warnings) == 0 {
 		fmt.Println("guard: ok")
-		return store.SaveState(state)
+		return nil
 	}
 	fmt.Println("guard warnings:")
 	for _, warning := range result.Warnings {

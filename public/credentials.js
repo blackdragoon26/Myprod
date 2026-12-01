@@ -31,10 +31,11 @@
     if (busy || !agentConnected) return;
     busy = true; const current = generation;
     setActionBusy(true);
-    content.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    const enabled = content.querySelectorAll(":enabled");
+    enabled.forEach((b) => { b.disabled = true; });
     try { await operation(current); }
     catch (error) { if (current === generation) message.textContent = error.message; }
-    finally { busy = false; setActionBusy(false); if (current === generation) content.querySelectorAll("button").forEach((b) => { b.disabled = false; }); }
+    finally { busy = false; setActionBusy(false); if (current === generation) enabled.forEach((b) => { if (content.contains(b)) b.disabled = false; }); }
   }
   function stillOpen(current) { return dialog.open && generation === current; }
   async function loadConnections() {
@@ -53,7 +54,7 @@
   function renderApp() {
     const app = (latestConfig.Apps || []).find((entry) => entry.Name === appName);
     content.innerHTML = `<p>Secrets are supplied as environment variables when you apply this configuration. Saving a draft leaves running apps unchanged. Ordinary Deploy and CI use the last applied version.</p>
-      ${app?.SecretEnv ? `<p class="form-note">This app uses a legacy secrets file. To use managed environment secrets, disable that mount in Edit first. Existing files are preserved.</p>` : ""}
+      ${app?.SecretEnv ? `<p class="form-note">This app uses a legacy secrets file. Save your replacement draft here. Apply switches the running app to managed environment secrets.</p>` : ""}
       <p><strong>${metadata.pending ? "Pending changes" : metadata.active ? "Applied" : "No managed credentials"}</strong>${metadata.active ? ` · Version ${escapeHTML(metadata.active.id.slice(0, 8))}` : ""}</p>
       <div id="credential-keys">${metadata.keys.map((key) => `<label style="display:flex;align-items:center;gap:8px;padding:4px 0"><input type="checkbox" data-remove-key="${escapeHTML(key)}"> Remove <code>${escapeHTML(key)}</code></label>`).join("") || "No secret keys saved."}</div>
       <div class="field"><label for="credential-values">Add or replace secrets</label><textarea id="credential-values" rows="5" autocomplete="off" spellcheck="false" placeholder="API_KEY=value&#10;DATABASE_URL=value"></textarea><p>One NAME=value per line. Values are literal: quotes are preserved; no shell expansion. Existing values are never displayed. Unmentioned keys are kept.</p></div>
@@ -66,7 +67,7 @@
   }
   async function saveDraft(current) {
     const values = Object.create(null);
-    for (const line of el("credential-values").value.split("\n")) {
+    for (const line of el("credential-values").value.split(/\r?\n/)) {
       if (!line.trim()) continue;
       const equals = line.indexOf("=");
       if (equals < 1) throw new Error("Each secret must use NAME=value.");
@@ -74,7 +75,7 @@
       if (Object.hasOwn(values, name)) throw new Error("Duplicate secret name. Keep one value per name.");
       values[name] = line.slice(equals + 1);
     }
-    content.querySelectorAll("[data-remove-key]:checked").forEach((field) => { values[field.dataset.removeKey] = null; });
+    content.querySelectorAll("[data-remove-key]:checked").forEach((field) => { if (Object.hasOwn(values, field.dataset.removeKey)) throw new Error("Choose either Remove or a replacement value for a key."); values[field.dataset.removeKey] = null; });
     const body = JSON.stringify({ revision: metadata.revision, values, registry: el("credential-registry").value });
     const name = appName;
     const data = await agentFetch(`/apps/${encodeURIComponent(name)}/credentials`, { method: "PUT", body });
@@ -90,7 +91,7 @@
     if (!window.confirm(`${operation === "rollback" ? "Restore previous credentials for" : "Apply saved credentials to"} ${name}? This deploys the current app configuration and replaces only this app's allocation. Brief downtime is possible.`)) return;
     await run(async (current) => {
       message.textContent = "Deploying and checking health…";
-      const result = await agentFetch(`/apps/${encodeURIComponent(name)}/credentials/${operation}`, { method: "POST" });
+      const result = await agentFetch(`/apps/${encodeURIComponent(name)}/credentials/${operation}`, { method: "POST", body: JSON.stringify({revision:metadata.revision, registryRevision:metadata.registryRevision, previousId: metadata.previous?.id}) });
       const data = await agentFetch(`/apps/${encodeURIComponent(name)}/credentials`);
       if (!stillOpen(current)) return;
       metadata = data.credentials; renderApp(); message.textContent = result.output;
