@@ -116,7 +116,7 @@ print(hashlib.sha256(key.encode()).hexdigest())
 PY
 ```
 
-Add `"agentKeys":{"build-agent":"<printed digest>"}` to the existing compute JSON. Restart the control agent using the deployment runbook. Give the requester secret to the agent runtime as `MYPROD_COMPUTE_KEY`, or keep it on a private SSH gateway. Removing its digest and restarting disables future acquisitions. Release or rotate any outstanding workspace token separately.
+Add `"agentKeys":{"build-agent":"<printed digest>"}` to the existing compute JSON. Restart the control agent using the deployment runbook. Give the requester secret to the agent runtime as `MYPROD_COMPUTE_KEY`, or store it with mode `0600` at `~/.config/myprod/build-agent.key` on a provisioned workstation. Agents can discover the workstation key path from the dashboard's public compute instructions. Use a separate environment-provided key for each agent that needs its own concurrent reservation. A private SSH gateway can also hold a requester secret. Removing its digest and restarting disables future acquisitions. Release or rotate any outstanding workspace token separately.
 
 For SSH acquisition, use an existing private gateway reachable independently of the laptop. Install `compute/ssh-reserve.py` root-owned at `/usr/local/libexec/myprod-ssh-reserve.py`. Give the dedicated gateway account read access to its requester secret. Install **only the agent's public key** as a restricted forced command on that account:
 
