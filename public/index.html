@@ -14,59 +14,61 @@
     /* ---------- Design tokens ---------- */
     :root,
     [data-theme="light"] {
-      --bg:            #f6f7f9;
-      --surface:       #ffffff;
-      --surface-2:     #f2f3f6;
-      --surface-3:     #eceef2;
-      --border:        #e4e6ec;
-      --border-strong: #d3d7df;
-      --text:          #14161c;
-      --text-muted:    #6b7280;
-      --text-subtle:   #9099a5;
-      --accent:        #e6654e;
-      --accent-hover:  #d95a44;
-      --accent-fg:     #ffffff;
-      --ink:           #14161c;
-      --ink-fg:        #ffffff;
-      --ok:            #16a06b;
-      --ok-bg:         #e8f7f0;
-      --ok-border:     #b8e4cf;
-      --warn:          #b8770a;
-      --warn-bg:       #fdf3e0;
-      --warn-border:   #f0d9a8;
-      --bad:           #d1443c;
-      --bad-bg:        #fdecea;
-      --bad-border:    #f2c3bf;
-      --shadow-sm:     0 1px 2px rgba(15, 20, 30, .04);
-      --shadow-md:     0 4px 12px rgba(15, 20, 30, .06);
+      color-scheme: light;
+      --bg:            #f3f1ec;
+      --surface:       #fcfaf6;
+      --surface-2:     #eeebe4;
+      --surface-3:     #e7e2d8;
+      --border:        #ddd8ce;
+      --border-strong: #c8c1b5;
+      --text:          #24221e;
+      --text-muted:    #5e5950;
+      --text-subtle:   #696257;
+      --accent:        #8b4a29;
+      --accent-hover:  #713a20;
+      --accent-fg:     #fcfaf6;
+      --ink:           #292622;
+      --ink-fg:        #fcfaf6;
+      --ok:            #3d634a;
+      --ok-bg:         #e9efe7;
+      --ok-border:     #c4d3c1;
+      --warn:          #785314;
+      --warn-bg:       #f5ecd7;
+      --warn-border:   #ddc99d;
+      --bad:           #943f35;
+      --bad-bg:        #f5e7e2;
+      --bad-border:    #dfbfb7;
+      --shadow-sm:     0 1px 2px rgba(23, 21, 18, .04);
+      --shadow-md:     0 4px 12px rgba(23, 21, 18, .06);
       --radius-sm:     6px;
       --radius:        8px;
       --radius-lg:     8px;
     }
     [data-theme="dark"] {
-      --bg:            #0d0f14;
-      --surface:       #14171e;
-      --surface-2:     #191d26;
-      --surface-3:     #202531;
-      --border:        #242936;
-      --border-strong: #313849;
-      --text:          #e6e8ee;
-      --text-muted:    #98a0ae;
-      --text-subtle:   #6b7285;
-      --accent:        #ef7259;
-      --accent-hover:  #f38571;
-      --accent-fg:     #14161c;
-      --ink:           #e6e8ee;
-      --ink-fg:        #0d0f14;
-      --ok:            #4ade80;
-      --ok-bg:         rgba(74, 222, 128, .10);
-      --ok-border:     rgba(74, 222, 128, .28);
-      --warn:          #fbbf5a;
-      --warn-bg:       rgba(251, 191, 90, .10);
-      --warn-border:   rgba(251, 191, 90, .28);
-      --bad:           #f47171;
-      --bad-bg:        rgba(244, 113, 113, .10);
-      --bad-border:    rgba(244, 113, 113, .28);
+      color-scheme: dark;
+      --bg:            #171614;
+      --surface:       #201e1b;
+      --surface-2:     #292623;
+      --surface-3:     #332f2a;
+      --border:        #39352f;
+      --border-strong: #564f45;
+      --text:          #eeeae1;
+      --text-muted:    #b7afa2;
+      --text-subtle:   #a69d8f;
+      --accent:        #d7a16e;
+      --accent-hover:  #e5b483;
+      --accent-fg:     #201b15;
+      --ink:           #eeeae1;
+      --ink-fg:        #201e1b;
+      --ok:            #a1bc9c;
+      --ok-bg:         #29352a;
+      --ok-border:     #415540;
+      --warn:          #e4b467;
+      --warn-bg:       #382e20;
+      --warn-border:   #5f4d30;
+      --bad:           #ee9688;
+      --bad-bg:        #3d2b28;
+      --bad-border:    #69433c;
       --shadow-sm:     0 1px 2px rgba(0, 0, 0, .3);
       --shadow-md:     0 4px 12px rgba(0, 0, 0, .35);
     }
@@ -98,7 +100,7 @@
     main { max-width: 1280px; margin: 0 auto; padding: 24px; }
     .shell {
       display: grid;
-      grid-template-columns: 60px minmax(0, 1fr);
+      grid-template-columns: 62px minmax(0, 1fr);
       gap: 20px;
     }
     .rail {
@@ -118,19 +120,26 @@
       display: grid; place-items: center;
       background: var(--ink); color: var(--ink-fg);
       border-radius: var(--radius-sm);
+      flex: none;
       font-weight: 700;
       margin-bottom: 4px;
     }
     .rail-button {
       width: 44px; height: 44px;
       display: grid; place-items: center;
+      flex: none;
+      padding: 0;
+      border: 1px solid transparent;
+      background: transparent;
       color: var(--text-muted);
       border-radius: var(--radius-sm);
       transition: background-color .15s ease, color .15s ease;
     }
     .rail-button:hover { background: var(--surface-2); color: var(--text); }
     .rail-button.active { background: var(--surface-3); color: var(--text); }
+    .rail-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .rail-button svg { width: 18px; height: 18px; stroke-width: 2; }
+    .rail-faq { font-size: 12px; font-weight: 600; }
     .rail-spacer { flex: 1; }
 
     .content { display: grid; gap: 16px; min-width: 0; }
@@ -619,10 +628,13 @@
       .node-card { grid-template-columns: 1fr; }
       .node-actions { justify-content: flex-start; }
     }
+    @media (max-width: 375px) {
+      .rail { gap: 4px; }
+      .rail-brand { display: none; }
+    }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; }
     }
-    #compute-panel { background: linear-gradient(140deg,var(--surface-2),var(--surface) 46%); }
     #compute-panel .card-head { align-items:center; flex-wrap:wrap; }
     #compute-panel .card-head h2 { color:var(--text); font-size:18px; text-transform:none; letter-spacing:0; }
     .compute-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(230px,2fr); gap:18px; margin-top:16px; }
@@ -656,9 +668,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
         </a>
         <div class="rail-spacer"></div>
-        <button class="rail-button" id="faq-open" type="button" title="Help and FAQ" aria-label="Help and FAQ">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M9.8 9a2.4 2.4 0 114.3 1.5c-.8.8-2.1 1.2-2.1 2.7"/><path d="M12 17h.01"/></svg>
-        </button>
+        <a class="rail-button rail-faq" id="faq-open" href="https://github.com/blackdragoon26/Myprod/blob/main/docs/operator-faq.md" title="Operator FAQ">FAQ</a>
         <button class="rail-button" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">
           <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
           <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="display:none"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
@@ -999,7 +1009,9 @@
           <h2 id="faq-title">Myprod operator FAQ</h2>
           <p>How applications, nodes, reservations, telemetry, and locked access work.</p>
         </div>
-        <button id="faq-close" class="icon" type="button" aria-label="Close FAQ" title="Close">&times;</button>
+        <form method="dialog">
+          <button class="icon" aria-label="Close FAQ" title="Close" autofocus>&times;</button>
+        </form>
       </div>
       <div class="faq-list">
         <details open>
@@ -1049,10 +1061,24 @@
       </div>
       <div class="faq-footer">
         <a href="https://github.com/blackdragoon26/Myprod/blob/main/docs/operator-faq.md" target="_blank" rel="noopener noreferrer">Read the complete operator FAQ</a>
-        <button id="faq-done" type="button">Done</button>
+        <form method="dialog"><button>Done</button></form>
       </div>
     </div>
   </dialog>
+
+  <script>
+    (() => {
+      const link = document.getElementById("faq-open");
+      const dialog = document.getElementById("faq-dialog");
+      if (typeof dialog.showModal !== "function") return;
+      link.setAttribute("aria-haspopup", "dialog");
+      link.addEventListener("click", (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        dialog.showModal();
+        event.preventDefault();
+      });
+    })();
+  </script>
 
   <script>
     /* ---------- Theme ---------- */
@@ -1079,9 +1105,10 @@
     });
 
     /* ---------- Rail active state ---------- */
-    document.querySelectorAll(".rail-button[href]").forEach((btn) => {
+    const sectionLinks = document.querySelectorAll('.rail-button[href^="#"]');
+    sectionLinks.forEach((btn) => {
       btn.addEventListener("click", () => {
-        document.querySelectorAll(".rail-button[href]").forEach((b) => b.classList.remove("active"));
+        sectionLinks.forEach((link) => link.classList.remove("active"));
         btn.classList.add("active");
       });
     });
@@ -1159,10 +1186,6 @@
     const confirmationError = document.getElementById("confirmation-error");
     const confirmationCancel = document.getElementById("confirmation-cancel");
     const confirmationAccept = document.getElementById("confirmation-accept");
-    const faqOpen = document.getElementById("faq-open");
-    const faqDialog = document.getElementById("faq-dialog");
-    const faqClose = document.getElementById("faq-close");
-    const faqDone = document.getElementById("faq-done");
     const AGENT = "https://api.sankalpjha.dev/__poolctl/api";
     const SNAPSHOT_KEY = "poolctlLastStatusSnapshotV1";
     let actionRunning = false;
@@ -2233,10 +2256,6 @@
       appForm.elements.name.disabled = false;
     }
 
-    function closeFAQ() {
-      faqDialog.close();
-    }
-
     function openAppDialog(name = "") {
       const nodes = latestConfig.Nodes || [];
       const managedAppLifecycleV2 = Boolean(latestCapabilities.managedAppLifecycleV2);
@@ -2550,10 +2569,6 @@
     });
     refresh.addEventListener("click", refreshAll);
     addApp.addEventListener("click", () => openAppDialog());
-    faqOpen.addEventListener("click", () => faqDialog.showModal());
-    faqClose.addEventListener("click", closeFAQ);
-    faqDone.addEventListener("click", closeFAQ);
-    faqDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeFAQ(); });
     appClose.addEventListener("click", closeAppDialog);
     appCancel.addEventListener("click", closeAppDialog);
     appDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeAppDialog(); });
