@@ -59,9 +59,11 @@ connection does not revoke its token at GitHub.
 Managed runtime secrets become ordinary process environment variables via
 Nomad secret interpolation; applications do not need to load a dotenv file.
 The legacy `SecretEnv` mount is preserved exactly for existing applications.
-Disable that mount in Edit before adopting managed environment secrets. The
-old host file is neither read nor removed automatically. Registry-only managed
-configuration can coexist with the legacy file mount.
+Keep the mount configured while saving the replacement draft. Ordinary deployments
+continue using it until Apply verifies the managed version. The applied job
+with managed environment keys omits the file mount. Failed Apply restores the
+previous job with its original mount. Registry-only versions can use a legacy
+mount, and the old host file remains available for explicit rollback.
 
 ## Storage and authorization
 
@@ -119,8 +121,8 @@ routes whose unchanged CI authorization remains app-scoped.
 - `PUT /apps/<name>/credentials`: `{revision, values, registry}`; values map
   keys to strings or `null` for deletion. Registry is an optional connection
   name; empty string detaches it. Omitted fields preserve existing values.
-- `POST /apps/<name>/credentials/apply`: deploy the pending version.
-- `POST /apps/<name>/credentials/rollback`: deploy the previous managed version.
+- `POST /apps/<name>/credentials/apply`: send the reviewed `{revision, registryRevision}` to deploy the pending version. Use the current registry revision when a connection is selected.
+- `POST /apps/<name>/credentials/rollback`: send `{revision, previousId}` with the previous version shown in the dialog. A stale confirmation returns 409.
 - `GET /registries`: connection metadata only.
 - `PUT /registries/<name>`: `{host:"ghcr.io", username, password, revision}`.
 - `POST /registries/<name>/test`: `{image}`; checks saved GHCR access.

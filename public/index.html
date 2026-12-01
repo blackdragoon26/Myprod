@@ -1012,11 +1012,11 @@
         </details>
         <details>
           <summary>What must exist before I add an application?</summary>
-          <div class="faq-answer"><ul><li>An immutable public container image for the target CPU architecture.</li><li>A service listening on <code>0.0.0.0</code> at the declared container port.</li><li>An unauthenticated health path returning HTTP 2xx.</li><li>A hostname under the configured Netlify zone, or an externally managed hostname already pointing to Oracle ingress at <code>140.245.5.201</code>.</li><li>A joined, eligible, non-draining target node with enough capacity.</li></ul></div>
+          <div class="faq-answer"><ul><li>An immutable container image for the target CPU architecture, public or private GHCR with a saved pull connection.</li><li>A service listening on <code>0.0.0.0</code> at the declared container port.</li><li>An unauthenticated health path returning HTTP 2xx.</li><li>A hostname under the configured Netlify zone, or an externally managed hostname already pointing to Oracle ingress at <code>140.245.5.201</code>.</li><li>A joined, eligible, non-draining target node with enough capacity.</li></ul></div>
         </details>
         <details>
           <summary>What do the Add application fields mean?</summary>
-          <div class="faq-answer"><ul><li><strong>Name:</strong> stable Myprod/Nomad identifier.</li><li><strong>Domain:</strong> public hostname without scheme, path, or port.</li><li><strong>Container image:</strong> public registry reference, preferably pinned to a commit or digest.</li><li><strong>Target node:</strong> exact machine where Nomad should place the workload.</li><li><strong>Container port:</strong> port exposed by the process inside its container.</li><li><strong>CPU and memory:</strong> scheduler reservations, not usage measurements.</li><li><strong>Health path:</strong> HTTP path used to decide whether deployment is healthy.</li><li><strong>Automatic DNS:</strong> create and verify the exact Netlify A record; disable it for externally managed DNS.</li></ul></div>
+          <div class="faq-answer"><ul><li><strong>Name:</strong> stable Myprod/Nomad identifier.</li><li><strong>Domain:</strong> public hostname without scheme, path, or port.</li><li><strong>Container image:</strong> registry reference, preferably pinned to a digest.</li><li><strong>Target node:</strong> exact machine where Nomad should place the workload.</li><li><strong>Container port:</strong> port exposed by the process inside its container.</li><li><strong>CPU and memory:</strong> scheduler reservations, not usage measurements.</li><li><strong>Health path:</strong> HTTP path used to decide whether deployment is healthy.</li><li><strong>Automatic DNS:</strong> create and verify the exact Netlify A record; disable it for externally managed DNS.</li></ul></div>
         </details>
         <details>
           <summary>Does Register application deploy anything?</summary>
@@ -1044,7 +1044,7 @@
         </details>
         <details>
           <summary>What is intentionally unsupported?</summary>
-          <div class="faq-answer"><p>The app form stores bounded non-secret environment variables but never accepts secret values. It can request only a fixed app-specific environment file installed directly on the target node. Private-registry credentials, persistent volumes, arbitrary Nomad configuration, and cloud-instance creation remain unsupported. App deletion preserves external DNS records for separate review.</p></div>
+          <div class="faq-answer"><p>The app form stores bounded non-secret environment variables but never accepts secret values. Use Secrets &amp; registry for managed runtime secrets and private GHCR pull connections. Legacy apps can use a fixed environment file on their target node. Persistent volumes, arbitrary Nomad configuration, and cloud-instance creation remain unsupported. App deletion preserves external DNS records for separate review.</p></div>
         </details>
       </div>
       <div class="faq-footer">
@@ -1189,7 +1189,8 @@
     }
 
     function recoveryToken() {
-      return localStorage.getItem("poolctlAgentToken") || "";
+      localStorage.removeItem("poolctlAgentToken");
+      return sessionStorage.getItem("poolctlAgentToken") || "";
     }
 
     async function agentCredential() {
@@ -1686,6 +1687,7 @@
         document.getElementById("compute-feed").replaceChildren();
         document.getElementById("compute-workers").replaceChildren();
         computeGeneration++;
+        computeSession++;
         computeSignature = "";
         document.getElementById("compute-result").textContent = "";
         document.getElementById("compute-token").close();
@@ -1930,7 +1932,7 @@
         }
       } catch (error) {
         if (error.status === 401) {
-          if (!window.Clerk?.isSignedIn) localStorage.removeItem("poolctlAgentToken");
+          if (!window.Clerk?.isSignedIn) sessionStorage.removeItem("poolctlAgentToken");
           setAuthResult(window.Clerk?.isSignedIn ? "Activation pending" : "Rejected", "bad");
         } else {
           setAuthResult("Unavailable", "bad");
@@ -2362,7 +2364,7 @@
       setAuthResult("Connecting...");
       try {
         const data = await agentFetch("/status", {}, token);
-        localStorage.setItem("poolctlAgentToken", token);
+        sessionStorage.setItem("poolctlAgentToken", token);
         saveSnapshot(data);
         tokenInput.value = "";
         setUnlocked(true);
@@ -2372,7 +2374,7 @@
         if (!computePanel.hidden) loadWorkspaces();
         output.textContent = "Agent unlocked successfully. Hosted operations are enabled for this browser.";
       } catch (error) {
-        localStorage.removeItem("poolctlAgentToken");
+        sessionStorage.removeItem("poolctlAgentToken");
         setUnlocked(false);
         setAuthResult(error.status === 401 ? "Rejected" : "Unavailable", "bad");
         output.textContent = `Agent unlock failed: ${error.message}`;
@@ -2388,7 +2390,7 @@
       closeDeployTokenDialog();
       window.closeCredentialDialogs?.();
       if (clerkReady && window.Clerk?.isSignedIn) await window.Clerk.signOut();
-      localStorage.removeItem("poolctlAgentToken");
+      sessionStorage.removeItem("poolctlAgentToken");
       tokenInput.value = "";
       recoveryVisible = false;
       setUnlocked(false);
@@ -2414,6 +2416,7 @@
     computeDialog.addEventListener("close", () => { computeSecret.value = ""; });
 
     let computeGeneration = 0;
+    let computeSession = 0;
     let computeSignature = "";
     function computeText(tag, text, className) {
       const el = document.createElement(tag);
@@ -2462,6 +2465,7 @@
             const button = document.createElement("button");
             button.textContent = action;
             button.onclick = async () => {
+              const session = computeSession;
               const path = "/workspaces/" + encodeURIComponent(ws.id);
               button.disabled = true;
               try {
@@ -2479,7 +2483,7 @@
                 if (action === "Rotate token") {
                   if (!window.confirm("Replace the credential for " + ws.name + "?")) return;
                   result = await agentFetch(path + "/token", { method: "POST" });
-                  if (!computePanel.hidden) {
+                  if (!computePanel.hidden && session === computeSession) {
                     computeSecret.value = ws.id + "\n" + result.token;
                     computeDialog.showModal();
                   }
@@ -2488,9 +2492,10 @@
                   if (!window.confirm("Release " + ws.name + " and permanently delete its files?")) return;
                   result = await agentFetch(path, { method: "DELETE" });
                 }
-                if (!computePanel.hidden) computeResult.textContent = [result.workspace.name + " · " + result.workspace.phase, result.workspace.id, result.workspace.message, ...(result.workspace.runs || []).map(r => [r.id + " · " + r.phase, r.exitCode != null ? "Exit " + r.exitCode : "",r.reason,r.output].filter(Boolean).join("\n"))].filter(Boolean).join("\n");
+                if (session !== computeSession || computePanel.hidden) return;
+                computeResult.textContent = [result.workspace.name + " · " + result.workspace.phase, result.workspace.id, result.workspace.message, result.workspace.cleanup && ["Cleanup " + result.workspace.cleanup.phase, result.workspace.cleanup.reason, result.workspace.cleanup.output].filter(Boolean).join("\n"), ...(result.workspace.runs || []).map(r => [r.id + " · " + r.phase, r.exitCode != null ? "Exit " + r.exitCode : "",r.reason,r.output].filter(Boolean).join("\n"))].filter(Boolean).join("\n");
                 await loadWorkspaces();
-              } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
+              } catch (err) { if (!computePanel.hidden && session === computeSession) computeResult.textContent = err.message; }
               finally { button.disabled = false; }
             };
             actions.append(button);
@@ -2498,7 +2503,11 @@
           list.append(row);
         }
         if (!data.workspaces.length) list.append(computeText("p","No active reservations.","muted"));
-      } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
+      } catch (err) {
+        if (generation !== computeGeneration || computePanel.hidden) return;
+        if (err.status === 401) setUnlocked(false);
+        else computeResult.textContent = err.message;
+      }
     }
     setInterval(() => {
       if (!document.hidden && !computePanel.hidden && !computeDialog.open && !document.activeElement?.matches("#compute-create input, #compute-create select")) loadWorkspaces();
@@ -2507,14 +2516,19 @@
     document.getElementById("compute-create").onsubmit = async event => {
       event.preventDefault();
       const form = event.currentTarget;
+      const session = computeSession;
+      const button = form.querySelector("button");
+      if (button.disabled) return;
+      button.disabled = true;
       try {
         const data = await agentFetch("/workspaces", { method: "POST", body: JSON.stringify({ name: form.elements.workspace.value, architecture: form.elements.architecture.value }) });
-        if (computePanel.hidden) return;
+        if (computePanel.hidden || session !== computeSession) return;
         computeSecret.value = data.workspace.id + "\n" + data.token;
         computeDialog.showModal();
         form.reset();
         await loadWorkspaces();
-      } catch (err) { if (!computePanel.hidden) computeResult.textContent = err.message; }
+      } catch (err) { if (!computePanel.hidden && session === computeSession) computeResult.textContent = err.message; }
+      finally { button.disabled = false; }
     };
 
     saveToken.addEventListener("click", unlockAgent);

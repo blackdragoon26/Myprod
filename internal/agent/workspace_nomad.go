@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/blackdragoon26/Myprod/internal/pool"
 	"time"
+
+	"github.com/blackdragoon26/Myprod/internal/pool"
 )
 
 type computeResources struct {
@@ -50,28 +51,33 @@ func (s *server) checkComputeCapacity(ctx context.Context, slot computeSlot, run
 		return err
 	}
 	vol, ok := n.HostVolumes[slot.Volume]
-	if !ok || vol.ReadOnly || n.Attributes["cpu.arch"] != computeArch(slot.Architecture) || (slot.Architecture == "amd64" && n.Datacenter != slot.datacenter()) || n.Attributes["kernel.name"] != "linux" {
+	if !ok || vol.ReadOnly || n.Attributes["cpu.arch"] != computeArch(slot.Architecture) || n.Datacenter != slot.datacenter() || n.Attributes["kernel.name"] != "linux" {
 		return errors.New("worker architecture or storage does not match enrollment")
 	}
 	cfg, state, err := s.store.Load()
 	if err != nil {
 		return err
 	}
+	if !poolAllowsCompute(cfg, state, slot) {
+		return errComputeIneligible
+	}
 	var allocs []computeNodeAllocation
 	if err = req(ctx, "GET", "/v1/node/"+id+"/allocations?namespace=*", nil, &allocs); err != nil {
 		return err
 	}
-	cpu, mem, largestCPU, largestMem, err := protectedComputeBudget(cfg, state, slot.Node, allocs)
+	cpu, mem, largestCPU, largestMem, err := protectedComputeBudget(cfg, state, slot, allocs)
 	if err != nil {
 		return err
 	}
 	reserveCPU, reserveMemory := 500, 512
+	enrolledMemory := 0
 	for _, other := range s.compute.config.Slots {
 		if other.Node == slot.Node {
 			reserveCPU = max(reserveCPU, other.HostCPUReserveMHz)
 			reserveMemory = max(reserveMemory, other.HostMemoryReserveMB)
 			cpu += other.CPU
 			mem += other.MemoryMB
+			enrolledMemory += other.MemoryMB
 		}
 	}
 	totalCPU := max(n.NodeResources.CPU.CpuShares, n.NodeResources.Processors.TotalCompute)
@@ -88,7 +94,9 @@ func (s *server) checkComputeCapacity(ctx context.Context, slot computeSlot, run
 	}
 	needed := reserveMemory
 	if !running {
-		needed += slot.MemoryMB
+		// Concurrent dispatches may see identical pre-dispatch telemetry.
+		// Budget every enrolled slot before starting new work.
+		needed += enrolledMemory
 	}
 	for _, d := range stats.DiskStats {
 		if d.Mountpoint == "/" && (d.Size == 0 || d.Available < 1<<30 || d.UsedPercent >= 80) {
@@ -106,7 +114,22 @@ type computeNodeAllocation struct {
 	AllocatedResources             struct{ Tasks map[string]computeResources }
 }
 
-func protectedComputeBudget(cfg pool.Config, state pool.State, node string, allocs []computeNodeAllocation) (cpu, mem, largestCPU, largestMem int, err error) {
+// Explicit slot enrollment plus the dedicated datacenter fingerprint permits
+// compute-only guests without joining them to the production application pool.
+// Any existing local reservation, drain or freeze remains authoritative.
+func poolAllowsCompute(cfg pool.Config, state pool.State, slot computeSlot) bool {
+	if slot.Node == "oracle-main" {
+		return false
+	}
+	n, registered := cfg.FindNode(slot.Node)
+	st, known := state.Nodes[slot.Node]
+	if !registered && !known {
+		return slot.datacenter() == workspaceNamespace
+	}
+	return registered && known && n.Role == "worker" && st.Joined && !st.Frozen && !st.Draining && st.ReservedFor == ""
+}
+
+func protectedComputeBudget(cfg pool.Config, state pool.State, slot computeSlot, allocs []computeNodeAllocation) (cpu, mem, largestCPU, largestMem int, err error) {
 	type budget struct{ cpu, mem int }
 	live := map[string]budget{}
 	for _, alloc := range allocs {
@@ -128,9 +151,12 @@ func protectedComputeBudget(cfg pool.Config, state pool.State, node string, allo
 		live[key] = b
 	}
 	for _, app := range cfg.Apps {
+		if slot.datacenter() != "pool" {
+			break
+		}
 		key := "default/" + app.Name
 		b := live[key]
-		if app.PreferNode == "" || app.PreferNode == node || state.Apps[app.Name].Node == node || app.AllowWorkers || b.cpu > 0 {
+		if app.PreferNode == "" || app.PreferNode == slot.Node || state.Apps[app.Name].Node == slot.Node || app.AllowWorkers || b.cpu > 0 {
 			appCPU, appMemory := app.Reservation()
 			cpu += max(appCPU, b.cpu)
 			mem += max(appMemory, b.mem)
@@ -154,11 +180,13 @@ type computeAllocation struct {
 			DisplayMessage string
 			FailsTask      bool
 			Signal         int
-			OOMKilled      bool
+			Details        map[string]string
 			ExitCode       int
 		}
 	}
 }
+
+var errTerminationUnknown = errors.New("worker lost; waiting for confirmation of command termination")
 
 func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 	req := s.compute.request
@@ -169,13 +197,7 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 	}
 	err := req(ctx, "GET", path+workspaceQuery, nil, &job)
 	if errors.Is(err, errNomadMissing) {
-		if r.Phase == "stopping" {
-			r.Phase = "paused"
-		} else {
-			r.Phase = "failed"
-			r.Reason = "Nomad job record unavailable; command outcome unknown"
-		}
-		return nil
+		return fmt.Errorf("Nomad job unavailable; command outcome unknown: %w", err)
 	}
 	if err != nil {
 		return err
@@ -197,13 +219,8 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 			return errors.New("unexpected allocation identity")
 		}
 		if !terminalAllocation(a.ClientStatus) {
-			if a.ClientStatus == "lost" && job.Status == "dead" {
-				r.Phase = "failed"
-				r.Reason = "Allocation lost; inspect saved files before starting another run"
-				return nil
-			}
 			if a.ClientStatus == "lost" || a.ClientStatus == "unknown" {
-				return errors.New("waiting for worker to confirm termination")
+				return errTerminationUnknown
 			}
 			if a.ClientStatus == "pending" && r.Phase != "stopping" {
 				return errors.New("Worker allocation is pending; command start has not been confirmed")
@@ -237,7 +254,7 @@ func (s *server) observeComputeRun(ctx context.Context, r *computeRun) error {
 				code := e.ExitCode
 				r.Exit = &code
 				switch {
-				case e.OOMKilled:
+				case e.Details["oom_killed"] == "true":
 					r.Reason = "Worker reported an out-of-memory kill"
 				case e.Signal != 0:
 					r.Reason = fmt.Sprintf("Command terminated by signal %d", e.Signal)
@@ -314,6 +331,7 @@ func (s *server) computeWorkers(parent context.Context) []computeWorker {
 	defer cancel()
 	var nodes []nomadNode
 	err := s.compute.request(ctx, "GET", "/v1/nodes", nil, &nodes)
+	cfg, state, storeErr := s.store.Load()
 	var workers []computeWorker
 	seen := map[string]int{}
 	for _, slot := range s.compute.config.Slots {
@@ -322,13 +340,13 @@ func (s *server) computeWorkers(parent context.Context) []computeWorker {
 			continue
 		}
 		status := "offline"
-		if err != nil {
+		if err != nil || storeErr != nil {
 			status = "unknown"
 		} else {
 			for _, node := range nodes {
 				if node.Name == slot.Node {
 					status = node.Status
-					if node.Status == "ready" && (node.Drain || node.SchedulingEligibility != "eligible" || !s.computeEligible(slot.Node)) {
+					if node.Status == "ready" && (node.Drain || node.SchedulingEligibility != "eligible" || !poolAllowsCompute(cfg, state, slot)) {
 						status = "ineligible"
 					}
 					break

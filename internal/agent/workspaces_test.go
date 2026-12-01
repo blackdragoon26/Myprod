@@ -27,7 +27,7 @@ func (f *computeFixture) request(_ context.Context, method, path string, body, o
 	case path == "/v1/node/worker/allocations?namespace=*":
 		result = []fields{}
 	case path == "/v1/node/worker":
-		result = fields{"Attributes": fields{"cpu.arch": "arm64", "kernel.name": "linux"}, "HostVolumes": fields{"compute-a": fields{}}, "NodeResources": fields{"Cpu": fields{"CpuShares": f.cpu}, "Memory": fields{"MemoryMB": 4096}}}
+		result = fields{"Datacenter": "pool", "Attributes": fields{"cpu.arch": "arm64", "kernel.name": "linux"}, "HostVolumes": fields{"compute-a": fields{}}, "NodeResources": fields{"Cpu": fields{"CpuShares": f.cpu}, "Memory": fields{"MemoryMB": 4096}}}
 	case path == "/v1/client/stats?node_id=worker":
 		result = fields{"Memory": fields{"Available": 2 << 30}, "AllocDirStats": fields{"Size": 10 << 30, "Available": 4 << 30}}
 	case path == "/v1/jobs"+workspaceQuery && method == "POST":
@@ -221,7 +221,8 @@ func TestComputeFailsClosed(t *testing.T) {
 	if w := computeCall(t, s, "GET", "/"+one.Workspace.ID, one.Token, "", 200).Workspace; w.Slot != nil {
 		t.Fatal("reserved node admitted")
 	}
-	if s.computeEligible("oracle-main") || len(f.jobs) != 0 {
+	cfg, state, _ := s.store.Load()
+	if poolAllowsCompute(cfg, state, computeSlot{Node: "oracle-main"}) || len(f.jobs) != 0 {
 		t.Fatal("unexpected placement")
 	}
 }
@@ -260,7 +261,7 @@ func TestWorkspaceProtectsLiveAllocationsAndPausesForBackend(t *testing.T) {
 	if err = json.Unmarshal([]byte(raw), &allocs); err != nil {
 		t.Fatal(err)
 	}
-	cpu, mem, rollCPU, rollMem, err := protectedComputeBudget(cfg, st, "do-worker-1", allocs)
+	cpu, mem, rollCPU, rollMem, err := protectedComputeBudget(cfg, st, s.compute.config.Slots[0], allocs)
 	if err != nil || cpu != 1000 || mem != 1000 || rollCPU != 500 || rollMem != 512 {
 		t.Fatal(cpu, mem, rollCPU, rollMem, err)
 	}
@@ -374,7 +375,7 @@ func TestFailureRetainsOutputAndExitEvidence(t *testing.T) {
 	s.compute.request = func(_ context.Context, _ string, path string, _ any, out any) error {
 		switch {
 		case strings.Contains(path, "/allocations?"):
-			return json.Unmarshal([]byte(`[{"ID":"alloc","JobID":"compute-fixture","Namespace":"myprod-compute","ClientStatus":"failed","TaskStates":{"compute":{"Events":[{"Type":"Terminated","ExitCode":137,"OOMKilled":true}]}}}]`), out)
+			return json.Unmarshal([]byte(`[{"ID":"alloc","JobID":"compute-fixture","Namespace":"myprod-compute","ClientStatus":"failed","TaskStates":{"compute":{"Events":[{"Type":"Terminated","ExitCode":137,"Details":{"oom_killed":"true"}}]}}}]`), out)
 		case strings.Contains(path, "/logs/"):
 			return errors.New("worker logs unavailable")
 		default:
@@ -398,6 +399,9 @@ func TestPauseDuringUnconfirmedDispatch(t *testing.T) {
 	entered, resume := make(chan struct{}), make(chan struct{})
 	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
 		if method == "POST" {
+			if strings.HasPrefix(body.(fields)["Job"].(fields)["ID"].(string), "fence-") {
+				return f.request(ctx, method, path, body, out)
+			}
 			close(entered)
 			select {
 			case <-resume:
@@ -451,5 +455,90 @@ func TestArchiveFailureDoesNotBlockOtherWorkspaces(t *testing.T) {
 	w, err := s.compute.read(second.Workspace.ID)
 	if err != nil || w.Slot == nil {
 		t.Fatal("later reservation was not processed", err)
+	}
+}
+
+func TestSchedulerRecoversClaimBeforeSubmission(t *testing.T) {
+	s, f := computeTestServer(t)
+	ws := computeCall(t, s, "POST", "", "operator", `{"name":"recovery"}`, 201)
+	path := "/" + ws.Workspace.ID
+	computeCall(t, s, "POST", path+"/runs", ws.Token, `{"id":"build","command":"make"}`, 202)
+	computeTicks(t, s, 1)
+	failed := false
+	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
+		if method == "POST" {
+			if body.(fields)["EnforceIndex"] != true {
+				t.Fatal("submission can overwrite existing job")
+			}
+			if !failed {
+				failed = true
+				return errors.New("connection failed before submission")
+			}
+		}
+		return f.request(ctx, method, path, body, out)
+	}
+	computeTicks(t, s, 3)
+	r := computeCall(t, s, "GET", path, ws.Token, "", 200).Workspace.Runs[0]
+	if r.Phase != "running" || len(f.jobs) != 1 {
+		t.Fatalf("recovery failed: %+v", r)
+	}
+}
+
+func TestTransferFairnessAndRelease(t *testing.T) {
+	m := workspaceManager{transfers: make(chan struct{}, 2)}
+	if !m.beginTransfer("one") || m.beginTransfer("one") || !m.beginTransfer("two") || m.beginTransfer("three") {
+		t.Fatal("transfer limits not applied")
+	}
+	m.endTransfer("one")
+	if !m.beginTransfer("three") {
+		t.Fatal("transfer permit not released")
+	}
+}
+
+func TestDedicatedGuestExcludesApplicationBudgets(t *testing.T) {
+	s, _ := computeTestServer(t)
+	cfg, state, err := s.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := computeSlot{Node: "vivobook", Architecture: "amd64"}
+	if !poolAllowsCompute(cfg, state, slot) {
+		t.Fatal("dedicated guest cannot enroll")
+	}
+	cpu, mem, rollCPU, rollMem, err := protectedComputeBudget(cfg, state, slot, nil)
+	if err != nil || cpu+mem+rollCPU+rollMem != 0 {
+		t.Fatal("unplaceable backends charged to guest", cpu, mem, rollCPU, rollMem, err)
+	}
+}
+
+func TestCancelUnsentJobWaitsForWorkerFence(t *testing.T) {
+	s, f := computeTestServer(t)
+	ws := computeCall(t, s, "POST", "", "operator", `{"name":"cancel"}`, 201)
+	path := "/" + ws.Workspace.ID
+	computeCall(t, s, "POST", path+"/runs", ws.Token, `{"id":"build","command":"make"}`, 202)
+	computeTicks(t, s, 1)
+	s.compute.request = func(ctx context.Context, method, path string, body, out any) error {
+		if method == "POST" {
+			return errors.New("unsent")
+		}
+		return f.request(ctx, method, path, body, out)
+	}
+	computeTicks(t, s, 1)
+	computeCall(t, s, "POST", path+"/pause", ws.Token, "", 202)
+	s.compute.request = f.request
+	computeTicks(t, s, 2)
+	w, err := s.compute.read(ws.Workspace.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := w.Runs[0]
+	if r.Phase != "dispatching" || r.FenceJob == "" || f.jobs[r.FenceJob] != "running" || len(f.jobs) != 1 {
+		t.Fatalf("invalid cancellation before worker proof: %+v", r)
+	}
+	f.jobs[r.FenceJob] = "complete"
+	computeTicks(t, s, 1)
+	r = computeCall(t, s, "GET", path, ws.Token, "", 200).Workspace.Runs[0]
+	if r.Phase != "paused" || r.Exit != nil {
+		t.Fatalf("expected fenced command with unknown outcome: %+v", r)
 	}
 }

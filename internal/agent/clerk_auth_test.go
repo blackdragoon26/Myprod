@@ -93,7 +93,9 @@ func TestClerkSessionAuthenticatorRejectsUnknownKeyAndAlgorithm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requests := 0
 	client := &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		requests++
 		body, err := json.Marshal(clerkJWKSet{Keys: []clerkJWK{{
 			KeyID: "known", KeyType: "RSA", Algorithm: "RS256", Use: "sig",
 			Modulus:  base64.RawURLEncoding.EncodeToString(privateKey.PublicKey.N.Bytes()),
@@ -118,6 +120,14 @@ func TestClerkSessionAuthenticatorRejectsUnknownKeyAndAlgorithm(t *testing.T) {
 	}
 	if auth.Authorize(context.Background(), clerkTestToken(t, privateKey, "unknown", claims)) {
 		t.Fatal("unknown signing key was authorized")
+	}
+	for _, id := range []string{"rotation-a", "rotation-b"} {
+		if _, err := auth.key(context.Background(), id); err == nil {
+			t.Fatal("unknown key accepted")
+		}
+	}
+	if requests != 1 {
+		t.Fatalf("unknown keys caused %d refreshes", requests)
 	}
 	hmac := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	hmac.Header["kid"] = "known"

@@ -134,8 +134,8 @@ Every Myprod backend must:
 5. start without interactive setup;
 6. write only ephemeral data locally or use an external durable service;
 7. contain no credentials;
-8. be anonymously pullable, unless the operator has separately installed a
-   read-only registry credential on the exact target node;
+8. be pullable anonymously, through an applied managed GHCR connection, or through
+   a legacy read-only pull credential installed on every eligible target node;
 9. be deployed by immutable `@sha256:` digest, never only `latest` or another
    mutable tag.
 

@@ -22,7 +22,9 @@ def main():
         conn.request("POST", "/__poolctl/api/workspaces", json.dumps({"architecture": match[1], "name": match[2]}),
                      {"Content-Type": "application/json", "Authorization": "Bearer " + token})
         response = conn.getresponse()
-        raw = response.read()
+        raw = response.read((2 << 20) + 1)
+        if len(raw) > 2 << 20:
+            sys.exit("workspace response exceeds expected size")
     except (OSError, http.client.HTTPException):
         sys.exit("workspace acquisition unavailable")
     finally:

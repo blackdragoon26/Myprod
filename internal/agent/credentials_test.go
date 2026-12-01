@@ -53,6 +53,13 @@ func (f *fakeCredentialNomad) request(_ context.Context, method, path string, bo
 			return nil
 		}
 	}
+	if strings.HasPrefix(u.Path, "/v1/job/") && method == "DELETE" && u.Query().Get("purge") == "true" {
+		if f.job == nil {
+			return errNomadMissing
+		}
+		f.job = nil
+		return nil
+	}
 	if strings.HasPrefix(u.Path, "/v1/job/") && method == "GET" {
 		if len(f.job) == 0 {
 			return errNomadMissing
@@ -221,7 +228,11 @@ func TestCredentialApplyCheckpointsAndRollback(t *testing.T) {
 				}
 				return "", errors.New("unexpected command")
 			}
-			w = credentialCall(s, "POST", "", "apply", "operator")
+			var saved response
+			if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil || saved.Credentials == nil {
+				t.Fatal(w.Body.String())
+			}
+			w = credentialCall(s, "POST", `{"revision":"`+saved.Credentials.Revision+`"}`, "apply", "operator")
 			if strings.Contains(w.Body.String(), "fixture-value") || strings.Contains(w.Body.String(), "SECRET SHOULD NOT LEAK") {
 				t.Fatal("deployment output leaked credentials")
 			}
@@ -387,7 +398,11 @@ func TestLostActivationReplyRecoversOrBlocksRender(t *testing.T) {
 				}
 				return "", errors.New("unexpected command")
 			}
-			w = credentialCall(s, "POST", "", "apply", "operator")
+			var saved response
+			if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil || saved.Credentials == nil {
+				t.Fatal(w.Body.String())
+			}
+			w = credentialCall(s, "POST", `{"revision":"`+saved.Credentials.Revision+`"}`, "apply", "operator")
 			if w.Code != 500 || attempts != 2 {
 				t.Fatalf("response %s, writes %d", w.Body.String(), attempts)
 			}
@@ -400,5 +415,31 @@ func TestLostActivationReplyRecoversOrBlocksRender(t *testing.T) {
 				t.Fatal("wrong recovered active reference")
 			}
 		})
+	}
+}
+
+func TestApplyRejectsStaleOperatorConfirmation(t *testing.T) {
+	s, _ := credentialTestServer(t)
+	if w := credentialCall(s, "PUT", `{"values":{"API_KEY":"fixture"}}`, "", "operator"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w := credentialCall(s, "POST", `{"revision":"stale"}`, "apply", "operator"); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestUnchangedCheckpointRequiresMatchingHealthyVersion(t *testing.T) {
+	s, _ := credentialTestServer(t)
+	checkpoint := json.RawMessage(`{"ID":"credential-api","JobModifyIndex":21,"Version":4}`)
+	for _, v := range []int{3, 4} {
+		s.secretRequest = func(_ context.Context, method, path string, body, out any) error {
+			if strings.HasSuffix(path, "/allocations") {
+				return json.Unmarshal([]byte(`[{"JobID":"credential-api","Namespace":"default","DesiredStatus":"run","ClientStatus":"running","DeploymentStatus":{"Healthy":true},"JobVersion":`+strconv.Itoa(v)+`}]`), out)
+			}
+			return json.Unmarshal(checkpoint, out)
+		}
+		if got := s.healthyCheckpointUnchanged(context.Background(), "credential-api", checkpoint); got != (v == 4) {
+			t.Fatalf("accepted wrong version, version=%d", v)
+		}
 	}
 }

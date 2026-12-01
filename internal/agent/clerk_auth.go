@@ -42,6 +42,8 @@ type clerkSessionAuthenticator struct {
 	mu           sync.RWMutex
 	keys         map[string]*rsa.PublicKey
 	refreshAfter time.Time
+	refreshMu    sync.Mutex
+	nextAttempt  time.Time
 }
 
 type clerkJWKSet struct {
@@ -157,11 +159,18 @@ func (a *clerkSessionAuthenticator) key(ctx context.Context, keyID string) (*rsa
 }
 
 func (a *clerkSessionAuthenticator) refreshKeys(ctx context.Context, force bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+	if a.now().Before(a.nextAttempt) {
+		if !a.now().Before(a.refreshAfter) {
+			return errors.New("Clerk keys currently unavailable")
+		}
+		return nil
+	}
 	if !force && a.now().Before(a.refreshAfter) && len(a.keys) > 0 {
 		return nil
 	}
+	a.nextAttempt = a.now().Add(15 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.jwksURL, nil)
 	if err != nil {
 		return err
@@ -200,6 +209,8 @@ func (a *clerkSessionAuthenticator) refreshKeys(ctx context.Context, force bool)
 	if len(keys) == 0 {
 		return errors.New("Clerk JWKS contained no usable RSA signing keys")
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.keys = keys
 	a.refreshAfter = a.now().Add(15 * time.Minute)
 	return nil

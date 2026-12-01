@@ -16,18 +16,37 @@ blocks=$(stat -f -c %b .)
 size=$(stat -f -c %S .)
 test "$blocks" -gt 0 && test "$blocks" -le "$((8589934592 / size))"
 if test "$locked" = false; then
-    exec flock --exclusive --nonblock --close .gate "$0" locked "$@"
+    # Keep the lock in PID 1 through signal forwarding and child exit.
+    exec 9>.gate
+    flock --exclusive --nonblock 9
+    exec /usr/bin/tini -g -- "$0" locked "$@"
 fi
+exec 9>&-
 # A delayed submission cannot acquire this volume after its workspace released it.
 mkdir -p .retired
 case "$1" in
+  fence)
+    # The gate excludes any still-running command. Persist its original job ID
+    # before acknowledging cancellation, so even a delayed dispatch cannot run.
+    test ! -e ".retired/$3"
+    if test ! -e .lease; then
+        test ! -e data
+        (set -C; printf '%s\n' "$3" > .lease)
+    fi
+    test "$(cat .lease)" = "$3"
+    mkdir -p ".executed/$4"
+    sync -f .
+    ;;
   scrub)
     if test -f .lease; then test "$(cat .lease)" = "$3"; fi
-    if test -d data; then find data -xdev -depth -delete; fi
+    for dir in data tmp; do
+        if test -d "$dir"; then find "$dir" -xdev -depth -delete; fi
+    done
     test ! -e data
     if test -d .executed; then find .executed -xdev -depth -delete; fi
     touch ".retired/$3"
     rm -f .lease
+    sync -f .
     ;;
   run)
     test ! -e ".retired/$3"
@@ -40,12 +59,13 @@ case "$1" in
     mkdir -p .executed
     mkdir ".executed/${5:-${NOMAD_JOB_ID:?missing job id}}"
     sync -f .executed
-    mkdir -p data
+    mkdir -p data tmp
+    chmod 1777 tmp
     chown 65534:65534 data
     cd /
     exec env -i HOME=/workspace/data PATH=/usr/local/bin:/usr/bin:/bin TMPDIR=/tmp \
       /usr/sbin/chroot --userspec=65534:65534 --groups=65534 /runtime /bin/sh -c \
-      'cd /workspace/data && mkdir -p .tmp && exec /bin/sh -c "$1"' sh "$(printf '%s' "$4" | base64 -d)"
+      'chmod u+rwx /workspace/data && cd /workspace/data && exec /bin/sh -c "$1"' sh "$(printf '%s' "$4" | base64 -d)"
     ;;
   *) exit 64 ;;
 esac

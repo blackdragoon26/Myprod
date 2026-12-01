@@ -68,7 +68,7 @@ Enrollment is a separate infrastructure change. Read the deployment and node run
    }
    ```
 
-4. Verify the node is joined, ready, eligible and unreserved. Check its Nomad fingerprint, available memory, disk and existing backend requests. Verify the Docker driver permits the launcher's standard CHOWN, SYS_CHROOT, SETUID and SETGID capabilities and cleanup's DAC_OVERRIDE and FOWNER. Only the trusted launcher runs with these capabilities. Create the dedicated Nomad namespace with `nomad namespace apply myprod-compute` using operator access.
+4. Verify the node is joined, ready, eligible and unreserved. Check its Nomad fingerprint, available memory, disk and existing backend requests. Verify the Docker driver permits the launcher's standard KILL (for signal forwarding), CHOWN, SYS_CHROOT, SETUID and SETGID capabilities and cleanup's DAC_OVERRIDE and FOWNER. Only the trusted launcher runs with these capabilities. Create the dedicated Nomad namespace with `nomad namespace apply myprod-compute` using operator access.
 5. Put the following JSON in a root-managed config file. Set `POOLCTL_COMPUTE_CONFIG` to its absolute path in the agent environment and follow the existing Oracle binary rollout procedure. Replace the digest placeholder. Keep a single scheduler for each agent store. Linux releases its scheduler lock on process exit.
 
    ```json
@@ -86,7 +86,7 @@ Enrollment is a separate infrastructure change. Read the deployment and node run
 
 The agent stores its atomic, mode-0600 records in `workspaces/` under the hosted store. Records contain token digests, queued commands, run receipts and bounded output. Protect both the ledger and the slot data. Never include secrets in a command: Nomad retains job specifications and log records until garbage collection. Release deletes workspace files; backup retention and storage-media erasure are separate operator concerns.
 
-A lost submission response is reconciled using the persisted Nomad job ID. An unconfirmed submission is surfaced for inspection and is never automatically rerun. Pause it and submit a fresh ID after checking the result. If cleanup fails, the slot remains quarantined. Inspect its cleanup run, correct the mount, capacity or worker issue, and retry **Release** as operator. Preserve the original slot definition until cleanup finishes. A disconnected worker may delay release. If a node is lost permanently, recover the ledger and storage together before reassignment.
+The scheduler reconciles a lost submission reply with the persisted job ID. If the job is missing it retries create-only registration using that same ID. The launcher claims the execution ID durably on the slot before invoking the command. Pause or release of an uncertain run waits for the original worker to lock the volume and fence the ID against delayed execution. Inspect saved files before starting a new run. If cleanup fails, the slot remains quarantined. Inspect its cleanup run, correct the mount, capacity or worker issue, and retry **Release** as operator. Preserve the original slot definition until cleanup finishes. A disconnected worker may delay release. If a node is lost permanently, recover the ledger and storage together before reassignment.
 
 Drain compute use by releasing workspaces before removing an enrollment or downgrading the agent. Removing the environment variable disables the API and scheduler. Already submitted Nomad jobs keep their own lifecycle and need operator reconciliation if the feature is disabled prematurely.
 
@@ -100,7 +100,7 @@ A local ARM64 VM canary also exercised the complete path with Nomad 2.0.4, Docke
 
 ## One-time access for an autonomous agent
 
-The dashboard advertises `/llms.txt` and `/compute-agent.txt`. An agent can follow the public compute contract once it has a private identity. Set up one requester per agent. The requester can acquire one outstanding workspace and retry the same name and architecture to recover its scoped token. It cannot list other tasks, rotate credentials or operate a worker. A release in progress counts against its limit.
+The dashboard advertises `/llms.txt` and `/compute-agent.txt`. An agent can follow the public compute contract once it has a private identity. Set up one requester per agent. The requester can acquire one outstanding workspace and retry the same name and architecture to recover its scoped token until rotation. After rotation, reacquisition returns 409. Ask the operator for access or wait for release and archival. It cannot list other tasks, rotate credentials or operate a worker. A release in progress counts against its limit.
 
 Generate the secret once on the machine that will hold it. The following command creates a new private file and prints only its digest.
 
@@ -128,16 +128,16 @@ The operator panel shows active reservations, requesting identity, architecture,
 
 ## Intermittent CachyOS AMD64 worker
 
-Use a small Linux VM on the laptop if it already hosts other services. Give that VM a fixed CPU, memory and disk ceiling and configure it to start with the laptop. Its storage must survive guest or host reboots. The node can remain offline until power and connectivity return.
+Use a small Linux VM on the laptop if it already hosts other services. Give that VM a fixed CPU, memory and disk ceiling and start it manually for the first canary. Its storage must survive guest or host reboots. The node can remain offline until power and connectivity return.
 
 1. Establish a bidirectional private route to the existing Nomad control plane and its advertised address. Use the pool's private WireGuard overlay with an outbound peer behind home NAT, or a reviewed private routed alternative. A Tailscale SSH alias establishes operator access only. Keep Nomad and worker HTTP ports private.
 2. Enroll the Linux guest as a client-only worker with a stable node name and persistent Nomad data directory. Set its Nomad **datacenter to `myprod-compute`** before first registration. Existing backend jobs target `pool`. The ordinary worker bootstrap targets that application datacenter and is unsuitable unchanged. Verify private TLS/ACL configuration, node registration, Docker, disk mounts and that the node hosts zero application allocations.
 3. Prepare an independent, bounded slot filesystem and marker using the enrollment procedure above. Publish the updated launcher as a multi-platform OCI index for linux/arm64 and linux/amd64. Use the index digest in the compute config. Keep existing leased slot definitions stable until cleanup.
-4. Append an entry like the following, using measured host capacity to choose its limits. `hostMemoryReserveMB` also applies to live memory admission and pressure checks. Leave resources for laptop services outside the VM as well.
+4. Append an entry like the following, using measured host capacity to choose its limits. `hostMemoryReserveMB` also applies to live memory admission and pressure checks. It uses guest telemetry. With one 512 MiB slot and the 512 MiB minimum reserve, the guest must report at least 1,024 MiB available for admission. Baseline CachyOS after any BIOS change and measure host pressure and existing services during a real build. A dedicated compute-datacenter guest can be enrolled through the slot configuration without registering it as an application worker.
 
    ```json
    {"node":"cachyos-compute","architecture":"amd64","volume":"compute-x86-1",
-    "cpuMHz":500,"memoryMB":512,"hostCPUReserveMHz":1000,"hostMemoryReserveMB":1024}
+    "cpuMHz":500,"memoryMB":512,"hostCPUReserveMHz":1000,"hostMemoryReserveMB":512}
    ```
 
 5. Test a checkpointed build, drop the **guest's** network temporarily during a disposable run, then reconnect. Verify original placement, saved files, exit evidence, deferred cleanup, clean reuse and sustained health of the laptop's other services before increasing limits.

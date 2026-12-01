@@ -327,7 +327,7 @@ func guard(store pool.Store, args []string) error {
 	result := pool.CheckGuard(cfg, state)
 	if len(result.Warnings) == 0 {
 		fmt.Println("guard: ok")
-		return store.SaveState(state)
+		return nil
 	}
 	fmt.Println("guard warnings:")
 	for _, warning := range result.Warnings {

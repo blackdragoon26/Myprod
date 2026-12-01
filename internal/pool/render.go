@@ -59,6 +59,14 @@ func RenderControlPlane(cfg Config) ([]RenderedFile, error) {
 	return files, nil
 }
 
+// Ordinary environment values pass through HCL and then Nomad interpolation.
+func validateLiteralEnvironment(value string) error {
+	if strings.Contains(value, "${") || strings.Contains(value, "%{") {
+		return fmt.Errorf("ordinary environment values cannot contain template expressions")
+	}
+	return nil
+}
+
 func RenderAppJob(cfg Config, appName string) (RenderedFile, error) {
 	app, ok := cfg.FindApp(appName)
 	if !ok {
@@ -75,6 +83,9 @@ func RenderAppJob(cfg Config, appName string) (RenderedFile, error) {
 	}
 	if app.Port == 0 {
 		return RenderedFile{}, fmt.Errorf("app %q is missing port", app.Name)
+	}
+	if err := validateAppEnv(app.Env); err != nil {
+		return RenderedFile{}, err
 	}
 	target, ok := cfg.FindNode(app.PreferNode)
 	if !ok {
@@ -165,7 +176,6 @@ POOLCTL_READY_MARKER="$POOLCTL_STATE_DIR/control-plane.ready"
 NOMAD_ACL_DIR="$POOLCTL_STATE_DIR/nomad-acl"
 NOMAD_BOOTSTRAP_TOKEN_FILE="$NOMAD_ACL_DIR/bootstrap.token"
 NOMAD_BOOTSTRAP_JSON_FILE="$NOMAD_ACL_DIR/bootstrap-token.json"
-NOMAD_TRAEFIK_TOKEN=""
 
 die() {
   echo "ERROR: $*" >&2
@@ -259,7 +269,11 @@ install_tar_binary() {
 
 render_wireguard_config() {
   $SUDO install -d -m 0700 /etc/wireguard
-  if [ ! -f /etc/wireguard/poolctl-control.key ]; then
+  if $SUDO test -s /etc/wireguard/wg0.conf; then
+    $SUDO systemctl enable --now wg-quick@wg0
+    return
+  fi
+  if ! $SUDO test -f /etc/wireguard/poolctl-control.key; then
     wg genkey | $SUDO tee /etc/wireguard/poolctl-control.key >/dev/null
     $SUDO chmod 0600 /etc/wireguard/poolctl-control.key
   fi
@@ -500,7 +514,6 @@ bootstrap_nomad_acl() {
   migrate_nomad_acl_files
   existing_token="$(read_nomad_token)"
   if [ -n "$existing_token" ] && nomad_token_can_read_services "$existing_token"; then
-    NOMAD_TRAEFIK_TOKEN="$existing_token"
     return
   fi
   if [ -n "$existing_token" ]; then
@@ -512,13 +525,11 @@ bootstrap_nomad_acl() {
   token="$(parse_nomad_secret_id "$NOMAD_BOOTSTRAP_JSON_FILE")"
   if [ -z "$token" ]; then
     echo "Could not parse SecretID from Nomad ACL bootstrap output:" >&2
-    $SUDO sed -n '1,80p' "$NOMAD_BOOTSTRAP_JSON_FILE" >&2 || true
     die "failed to parse Nomad bootstrap token"
   fi
   echo "$token" | $SUDO tee "$NOMAD_BOOTSTRAP_TOKEN_FILE" >/dev/null
   $SUDO chmod 0600 "$NOMAD_BOOTSTRAP_TOKEN_FILE"
   validate_nomad_token "$token"
-  NOMAD_TRAEFIK_TOKEN="$token"
 }
 
 validate_nomad_token() {
@@ -538,11 +549,23 @@ validate_nomad_token() {
 }
 
 render_traefik_config() {
-  token="$NOMAD_TRAEFIK_TOKEN"
-  if [ -z "$token" ]; then
-    token="$(read_nomad_token)"
+  local policy=myprod-traefik-discovery
+  local saved="$NOMAD_ACL_DIR/traefik-discovery.token"
+  local token
+  printf '%%s\n' 'namespace "default" { capabilities = ["read-job"] }' | nomad_cli acl policy apply "$policy" - >/dev/null
+  if $SUDO test -s "$saved"; then
+    token="$($SUDO cat "$saved")"
+  else
+    token="$(nomad_cli acl token create -type=client -policy="$policy" -name="$policy" -t='{{.SecretID}}')"
+    [ -n "$token" ] || die "could not issue service discovery token"
+    printf '%%s\n' "$token" | $SUDO tee "$saved.tmp" >/dev/null
+    $SUDO chmod 0600 "$saved.tmp"
+    $SUDO mv "$saved.tmp" "$saved"
   fi
-  [ -n "$token" ] || die "Nomad token is empty; cannot render Traefik config"
+  # Refuse a substituted management token or additional grants on re-bootstrap.
+  $SUDO curl -fsS --cacert /etc/nomad.d/tls/nomad-agent-ca.pem -H "X-Nomad-Token: $token" "$NOMAD_ADDR/v1/acl/token/self" |
+    jq -e --arg policy "$policy" '.Type == "client" and .Policies == [$policy] and ((.Roles // []) | length == 0)' >/dev/null ||
+    die "Traefik requires a dedicated service-discovery client token"
   validate_nomad_token "$token"
   $SUDO install -d -m 0750 -o traefik -g traefik /etc/traefik /var/lib/traefik
   if [ ! -f /var/lib/traefik/acme.json ]; then
@@ -587,7 +610,7 @@ require_root
 ARCH="$(detect_arch)"
 
 $SUDO apt-get update
-$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y curl unzip ca-certificates gnupg lsb-release ufw wireguard openssl tar iptables-persistent
+$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y curl unzip ca-certificates gnupg lsb-release ufw wireguard openssl tar iptables-persistent jq
 
 # Docker is used by Nomad's docker task driver.
 if ! command -v docker >/dev/null 2>&1; then
@@ -657,7 +680,7 @@ echo "Nomad:  $NOMAD_ADDR"
 echo "Traefik: http://%s/"
 echo "Bootstrap token: $NOMAD_BOOTSTRAP_TOKEN_FILE"
 echo "Done. Run: sudo systemctl status nomad traefik wg-quick@wg0"
-`, node.Name, defaultNomadVersion, defaultTraefikVersion, node.OverlayIP, node.OverlayIP, node.OverlayIP, userOrUbuntu(node), node.PublicIP, node.OverlayIP, node.PublicIP)
+`, node.Name, defaultNomadVersion, defaultTraefikVersion, node.OverlayIP, node.OverlayIP, node.OverlayIP, shellQuote(userOrUbuntu(node)), node.PublicIP, node.OverlayIP, node.PublicIP)
 }
 
 func renderNomadServer(node Node) string {
@@ -894,7 +917,7 @@ echo "Worker: %s"
 echo "Worker overlay IP: $WORKER_OVERLAY_IP"
 echo "Control overlay IP: $CONTROL_OVERLAY_IP"
 echo "Done. Run on control plane: nomad node status"
-`, worker.Name, defaultNomadVersion, control.PublicIP, control.OverlayIP, worker.OverlayIP, controlPublicKey, control.Name, userOrUbuntu(worker), worker.Name)
+`, worker.Name, defaultNomadVersion, control.PublicIP, control.OverlayIP, worker.OverlayIP, controlPublicKey, control.Name, shellQuote(userOrUbuntu(worker)), worker.Name)
 }
 
 func renderTraefikStatic(node Node) string {

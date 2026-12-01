@@ -37,7 +37,7 @@ The first target is personal projects, not enterprise high availability.
 - Ingress: Traefik on Oracle
 - Private networking: WireGuard
 - DNS: Netlify DNS, with optional idempotent A-record creation and verification through the Oracle agent
-- Secrets: SOPS + age encrypted env files
+- Secrets: managed Nomad Variables or an operator-installed legacy env file
 
 Consul, provider API provisioning, per-node ingress, automatic database failover, and backup automation are intentionally out of v1.
 

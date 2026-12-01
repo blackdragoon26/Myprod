@@ -14,9 +14,21 @@ type fields = map[string]any
 // workspaceJob accepts only an enrolled slot and the command data. Both job
 // types run in the compute namespace, with no application or operator secrets.
 func workspaceJob(id, workspaceID string, slot computeSlot, image, script string, scrub bool) fields {
-	args := []string{"run", slot.Volume, workspaceID, base64.StdEncoding.EncodeToString([]byte(script)), id}
-	caps := []string{"chown", "sys_chroot", "setuid", "setgid"}
+	operation := "run"
 	if scrub {
+		operation = "scrub"
+	}
+	return workspaceOperationJob(id, workspaceID, slot, image, script, operation)
+}
+
+func workspaceOperationJob(id, workspaceID string, slot computeSlot, image, script, operation string) fields {
+	args := []string{"run", slot.Volume, workspaceID, base64.StdEncoding.EncodeToString([]byte(script)), id}
+	caps := []string{"chown", "sys_chroot", "setuid", "setgid", "kill"}
+	if operation == "fence" {
+		args = []string{"fence", slot.Volume, workspaceID, script}
+		caps = nil
+	}
+	if operation == "scrub" {
 		args = []string{"scrub", slot.Volume, workspaceID}
 		caps = []string{"dac_override", "fowner"}
 	}
@@ -33,6 +45,13 @@ func workspaceJob(id, workspaceID string, slot computeSlot, image, script string
 		"pids_limit":      128,
 		// Nomad encodes nested Docker driver blocks as lists of maps.
 		"logging": []fields{{"type": "json-file", "config": []fields{{"max-file": "2", "max-size": "1m"}}}},
+	}
+	if operation == "run" {
+		devices := []fields{}
+		for _, name := range []string{"null", "zero", "urandom"} {
+			devices = append(devices, fields{"host_path": "/dev/" + name, "container_path": "/runtime/dev/" + name, "cgroup_permissions": "rw"})
+		}
+		driver["devices"] = devices
 	}
 	task := fields{
 		"Name":         "compute",

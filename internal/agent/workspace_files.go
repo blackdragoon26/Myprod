@@ -49,13 +49,11 @@ func (s *server) workspaceFile(w http.ResponseWriter, r *http.Request, id, token
 		computeError(w, 409, "file transfer requires a running command")
 		return
 	}
-	select {
-	case s.compute.transfers <- struct{}{}:
-		defer func() { <-s.compute.transfers }()
-	default:
+	if !s.compute.beginTransfer(id) {
 		computeError(w, 429, "workspace transfers busy")
 		return
 	}
+	defer s.compute.endTransfer(id)
 	var data []byte
 	operation := "get"
 	if r.Method == "PUT" {
@@ -123,8 +121,40 @@ func (s *server) workspaceFile(w http.ResponseWriter, r *http.Request, id, token
 		computeReply(w, 200, fields{"ok": true, "bytes": len(data)})
 		return
 	}
+	controller := http.NewResponseController(w)
+	if err := controller.SetWriteDeadline(time.Now().Add(2 * time.Minute)); err != nil {
+		computeError(w, 503, "cannot enforce download deadline")
+		return
+	}
+	defer controller.SetWriteDeadline(time.Time{})
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment")
 	_, _ = w.Write(out.buf.Bytes())
+}
+
+// Bound both buffered bytes and transports, with at most one transfer per workspace.
+func (m *workspaceManager) beginTransfer(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activeTransfers[id] {
+		return false
+	}
+	select {
+	case m.transfers <- struct{}{}:
+		if m.activeTransfers == nil {
+			m.activeTransfers = make(map[string]bool)
+		}
+		m.activeTransfers[id] = true
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *workspaceManager) endTransfer(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.activeTransfers, id)
+	<-m.transfers
 }

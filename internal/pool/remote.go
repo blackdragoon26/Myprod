@@ -11,7 +11,7 @@ import (
 )
 
 func ApplyControlPlaneBundle(node Node, localDir, remoteDir string) error {
-	if node.PublicIP == "" || node.SSHUser == "" || node.SSHKey == "" {
+	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
 		return fmt.Errorf("control-plane node %q is missing SSH connection fields", node.Name)
 	}
 	key, err := expandHome(node.SSHKey)
@@ -105,14 +105,27 @@ func JoinWorker(cfg Config, workerName string, localDir string) error {
 		return err
 	}
 
-	remoteTLSDir := "/tmp/poolctl-join-" + shellSafeName(worker.Name) + "-tls"
+	remoteTLSDir, err := runOutput("ssh", "-i", controlKey, controlTarget, "mktemp -d /tmp/poolctl-join-tls.XXXXXXXX")
+	if err != nil {
+		return err
+	}
+	remoteTLSDir = strings.TrimSpace(remoteTLSDir)
+	if filepath.Dir(remoteTLSDir) != "/tmp" || !strings.HasPrefix(filepath.Base(remoteTLSDir), "poolctl-join-tls.") || strings.ContainsAny(remoteTLSDir, "\r\n") {
+		return fmt.Errorf("unexpected TLS staging directory")
+	}
+	defer func() {
+		if err := runLogged("ssh", "-i", controlKey, controlTarget, "sudo rm -rf -- "+shellQuote(remoteTLSDir)); err != nil {
+			fmt.Fprintln(os.Stderr, "remove temporary control-plane join credentials:", err)
+		}
+	}()
 	fmt.Printf("generating Nomad client certificate on %s\n", control.Name)
-	if err := runLogged("ssh", "-i", controlKey, controlTarget, controlRenderWorkerTLSCommand(worker, remoteTLSDir)); err != nil {
+	if err := runLogged("ssh", "-i", controlKey, controlTarget, controlRenderWorkerTLSCommand(control, worker, remoteTLSDir)); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(localDir, "tls"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(localDir, "tls"), 0o700); err != nil {
 		return err
 	}
+	defer os.RemoveAll(filepath.Join(localDir, "tls"))
 	if err := runLogged("scp", "-i", controlKey, "-r", controlTarget+":"+remoteTLSDir+"/.", filepath.Join(localDir, "tls")+"/"); err != nil {
 		return err
 	}
@@ -122,6 +135,11 @@ func JoinWorker(cfg Config, workerName string, localDir string) error {
 	if err := runLogged("ssh", "-i", workerKey, workerTarget, "rm -rf "+remoteDir+" && mkdir -p "+remoteDir); err != nil {
 		return err
 	}
+	defer func() {
+		if err := runLogged("ssh", "-i", workerKey, workerTarget, "rm -rf -- "+remoteDir+"/tls"); err != nil {
+			fmt.Fprintln(os.Stderr, "remove temporary worker join credentials:", err)
+		}
+	}()
 	if err := runLogged("scp", "-i", workerKey, "-r", localDir+"/.", workerTarget+":"+remoteDir+"/"); err != nil {
 		return err
 	}
@@ -175,7 +193,7 @@ func JoinWorker(cfg Config, workerName string, localDir string) error {
 }
 
 func DeployAppJob(node Node, app App, localJobPath, remoteDir string) error {
-	if node.PublicIP == "" || node.SSHUser == "" || node.SSHKey == "" {
+	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
 		return fmt.Errorf("control-plane node %q is missing SSH connection fields", node.Name)
 	}
 	if node.OverlayIP == "" {
@@ -214,7 +232,7 @@ func findNode(cfg Config, name string) (Node, bool) {
 }
 
 func requireNodeSSH(node Node) error {
-	if node.PublicIP == "" || node.SSHUser == "" || node.SSHKey == "" {
+	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
 		return fmt.Errorf("node %q is missing SSH connection fields", node.Name)
 	}
 	return nil
@@ -285,14 +303,14 @@ AllowedIPs = %s/32
 PersistentKeepalive = 25
 WGPEER
 sudo wg set wg0 peer %s allowed-ips %s/32 persistent-keepalive 25
-sudo systemctl restart wg-quick@wg0`, worker.Name, worker.Name, workerPub, worker.OverlayIP, shellQuote(workerPub), worker.OverlayIP)
+sudo systemctl start wg-quick@wg0
+sudo bash -c 'wg syncconf wg0 <(wg-quick strip wg0)'`, worker.Name, worker.Name, workerPub, worker.OverlayIP, shellQuote(workerPub), worker.OverlayIP)
 }
 
-func controlRenderWorkerTLSCommand(worker Node, remoteDir string) string {
+func controlRenderWorkerTLSCommand(control, worker Node, remoteDir string) string {
 	return fmt.Sprintf(`set -euo pipefail
 tmp=%s
-sudo rm -rf "$tmp"
-sudo install -d -m 0700 "$tmp"
+test -d "$tmp"
 sudo sh -c 'cat > "$1/client.cnf"' sh "$tmp" <<EOF
 [req]
 default_bits = 2048
@@ -322,7 +340,7 @@ sudo openssl x509 -req -in "$tmp/global-client-nomad.csr" \
 sudo cp /etc/nomad.d/tls/nomad-agent-ca.pem "$tmp/nomad-agent-ca.pem"
 sudo chmod 0644 "$tmp/nomad-agent-ca.pem" "$tmp/global-client-nomad.pem"
 sudo chmod 0640 "$tmp/global-client-nomad-key.pem"
-sudo chown -R %s:%s "$tmp"`, shellQuote(remoteDir), worker.Name, worker.OverlayIP, shellQuote(worker.SSHUser), shellQuote(worker.SSHUser))
+sudo chown -R %s:%s "$tmp"`, shellQuote(remoteDir), worker.Name, worker.OverlayIP, shellQuote(control.SSHUser), shellQuote(control.SSHUser))
 }
 
 func controlAllowNomadOverlayCommand() string {
@@ -425,7 +443,7 @@ ping -c 3 -W 1 %s || true`, worker.Name, worker.Name, worker.OverlayIP, worker.O
 }
 
 func CheckControlPlaneStatus(node Node) error {
-	if node.PublicIP == "" || node.SSHUser == "" || node.SSHKey == "" {
+	if node.PublicIP == "" || !safeID(node.SSHUser) || strings.HasPrefix(node.SSHUser, "-") || node.SSHKey == "" {
 		return fmt.Errorf("control-plane node %q is missing SSH connection fields", node.Name)
 	}
 	if node.OverlayIP == "" {

@@ -146,3 +146,5 @@ Email OTP is therefore the active primary method. Do not enable or purchase a
 paid Clerk plan without explicit operator approval. Once enabled, passkeys can
 appear as an alternative sign-in factor without changing the Oracle JWT
 verification path.
+
+The recovery credential is retained for the current browser tab. To use a local dashboard against a development agent, enable local dashboard CORS with `POOLCTL_LOCAL_DASHBOARD=true` on that development agent.

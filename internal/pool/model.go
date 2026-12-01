@@ -52,8 +52,10 @@ type App struct {
 }
 
 type State struct {
-	Nodes map[string]NodeState
-	Apps  map[string]AppState
+	originalNodes map[string]NodeState
+	originalApps  map[string]AppState
+	Nodes         map[string]NodeState
+	Apps          map[string]AppState
 }
 
 type NodeState struct {

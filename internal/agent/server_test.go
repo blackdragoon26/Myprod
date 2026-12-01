@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -303,16 +304,22 @@ func TestDeleteAppPurgesDeployedJobBeforeRemovingConfiguration(t *testing.T) {
 	if err := store.SaveState(state); err != nil {
 		t.Fatal(err)
 	}
-	var calls [][]string
-	s := &server{store: store, runNomad: func(_ context.Context, args ...string) (string, error) {
-		calls = append(calls, append([]string(nil), args...))
-		return "job stopped", nil
+	var calls []string
+	s := &server{store: store, secretRequest: func(_ context.Context, method, path string, body, result any) error {
+		calls = append(calls, method+" "+path)
+		if method == "GET" && strings.HasPrefix(path, "/v1/vars?") {
+			return nil
+		}
+		if method == "DELETE" {
+			return nil
+		}
+		return errors.New("unexpected request")
 	}}
 	output, err := s.runAction(context.Background(), "app-delete", "sample-api", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasCall(calls, "job stop -purge sample-api") || !strings.Contains(output, "Deleted application") {
+	if len(calls) == 0 || calls[0] != "DELETE /v1/job/sample-api?purge=true" || !strings.Contains(output, "Deleted application") {
 		t.Fatalf("calls = %#v output = %q", calls, output)
 	}
 	cfg, state, err := store.Load()

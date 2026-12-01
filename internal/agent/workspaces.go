@@ -12,12 +12,12 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"syscall"
+
 	"slices"
 	"sort"
 	"strings"
@@ -43,6 +43,7 @@ type computeRun struct {
 	CheckedAt      *time.Time `json:"checkedAt,omitempty"`
 	BlockedSince   *time.Time `json:"blockedSince,omitempty"`
 	Blocker        string     `json:"blocker,omitempty"`
+	FenceJob       string     `json:"fenceJob,omitempty"`
 	StopRequested  bool       `json:"stopRequested,omitempty"`
 	LogsIncomplete bool       `json:"logsIncomplete,omitempty"`
 
@@ -71,12 +72,13 @@ type workspace struct {
 	Message      string            `json:"message,omitempty"`
 }
 type workspaceManager struct {
-	writer    net.Listener
-	transfers chan struct{}
-	mu        sync.Mutex
-	dir       string
-	config    computeConfig
-	request   nomadRequest
+	writer          *os.File
+	activeTransfers map[string]bool
+	transfers       chan struct{}
+	mu              sync.Mutex
+	dir             string
+	config          computeConfig
+	request         nomadRequest
 }
 
 var computeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -120,22 +122,17 @@ func loadCompute(path, storeDir string) (*workspaceManager, error) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	if runtime.GOOS != "linux" {
-		return nil, errors.New("workspace scheduling requires a Linux agent")
-	}
 	canonical, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	canonical, err = filepath.EvalSymlinks(canonical)
+	writer, err := os.OpenFile(filepath.Join(canonical, ".scheduler.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
-	// A kernel-owned abstract socket holds the single-writer lease even when a
-	// second agent starts on another HTTP port. Process exit releases it.
-	writer, err := net.Listen("unix", "@myprod-workspaces-"+computeDigest(canonical))
-	if err != nil {
-		return nil, errors.New("another scheduler owns this compute store")
+	if err = syscall.Flock(int(writer.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		writer.Close()
+		return nil, errors.New("another scheduler owns this compute store or locking is unavailable")
 	}
 	return &workspaceManager{writer: writer, dir: canonical, config: c, request: req, transfers: make(chan struct{}, 2)}, nil
 }
@@ -259,7 +256,11 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/__poolctl/api/workspaces"), "/"), "/")
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !bearer {
+		computeError(w, 401, "unauthorized")
+		return
+	}
 	scoped := isWorkspaceToken(token)
 	requester := m.config.requester(token)
 	if requester != "" && (r.Method != "POST" || len(parts) != 1 || parts[0] != "") {
@@ -463,7 +464,7 @@ func (s *server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 		if run := currentRun(item); run != nil {
 			run.StopRequested = true
 			run.Reason = "Pause requested"
-			if run.Phase == "queued" {
+			if run.Phase == "queued" || run.Phase == "submitting" {
 				run.Phase = "paused"
 			} else if run.Phase != "dispatching" {
 				run.Phase = "stopping"
@@ -519,12 +520,35 @@ func (s *server) computeTick(ctx context.Context) error {
 			used[w.Slot.Volume] = true
 		}
 	}
-	admissions := map[string]error{}
-	var failures []error
-	for _, snapshot := range all {
-		if err := s.tickWorkspace(ctx, snapshot.ID, used, admissions); err != nil {
-			failures = append(failures, fmt.Errorf("workspace %s: %w", snapshot.ID, err))
+	// Existing reservations have distinct bound volumes. Observe each independently
+	// while a single FIFO admission loop arbitrates unassigned volumes.
+	var wg sync.WaitGroup
+	results := make(chan error, len(all))
+	var waiting []workspace
+	for _, item := range all {
+		if item.Slot == nil {
+			waiting = append(waiting, item)
+			continue
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.tickWorkspace(ctx, item.ID, nil, nil); err != nil {
+				results <- fmt.Errorf("workspace %s: %w", item.ID, err)
+			}
+		}()
+	}
+	admissions := map[string]error{}
+	for _, item := range waiting {
+		if err := s.tickWorkspace(ctx, item.ID, used, admissions); err != nil {
+			results <- fmt.Errorf("workspace %s: %w", item.ID, err)
+		}
+	}
+	wg.Wait()
+	close(results)
+	var failures []error
+	for err := range results {
+		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
 }
@@ -544,7 +568,7 @@ func (s *server) tickWorkspace(parent context.Context, id string, used map[strin
 	if w.Slot == nil && w.Phase != "releasing" {
 		waiting = "waiting for a free enrolled " + computeArch(w.Architecture) + " slot"
 		for _, slot := range m.config.Slots {
-			if computeArch(slot.Architecture) != computeArch(w.Architecture) || used[slot.Volume] || !s.computeEligible(slot.Node) {
+			if computeArch(slot.Architecture) != computeArch(w.Architecture) || used[slot.Volume] {
 				continue
 			}
 			admission, checked := admissions[slot.Volume]
@@ -642,15 +666,6 @@ func (m *workspaceManager) checkSnapshot(id string, expected []byte) error {
 	return nil
 }
 
-func (s *server) computeEligible(name string) bool {
-	cfg, state, err := s.store.Load()
-	if err != nil {
-		return false
-	}
-	n, ok := cfg.FindNode(name)
-	st, known := state.Nodes[name]
-	return ok && known && n.Role == "worker" && name != "oracle-main" && st.Joined && !st.Frozen && !st.Draining && st.ReservedFor == ""
-}
 func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func() error) (bool, error) {
 	if w.Slot == nil {
 		return w.Phase == "releasing", nil
@@ -658,7 +673,7 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 	run := currentRun(w)
 	if w.Phase == "releasing" {
 		if run != nil {
-			if run.Phase == "queued" {
+			if run.Phase == "queued" || run.Phase == "submitting" {
 				run.Phase = "paused"
 				return false, nil
 			}
@@ -688,17 +703,11 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 	}
 	switch run.Phase {
 	case "queued":
-		if !s.computeEligible(w.Slot.Node) {
-			return false, errors.New("waiting for eligible worker")
-		}
 		if err := s.checkComputeCapacity(ctx, *w.Slot, false); err != nil {
 			return false, err
 		}
 		run.Phase = "submitting" // commit intent before first external effect
 	case "submitting":
-		if !s.computeEligible(w.Slot.Node) {
-			return false, errors.New("waiting for eligible worker")
-		}
 		if err := s.checkComputeCapacity(ctx, *w.Slot, false); err != nil {
 			return false, err
 		}
@@ -715,7 +724,18 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 		var existing struct{ ID string }
 		err := s.compute.request(ctx, "GET", jobPath(run.Job)+workspaceQuery, nil, &existing)
 		if errors.Is(err, errNomadMissing) {
-			return false, errors.New("submission unconfirmed; retain this run ID and inspect workspace evidence before any retry")
+			if run.StopRequested {
+				return false, s.fenceRun(ctx, w, run, claim)
+			}
+			// Nomad uses create-only registration, and the launcher claims this
+			// same job ID on disk before ever invoking a user command.
+			if !slices.Contains(s.compute.config.Slots, *w.Slot) {
+				return false, errors.New("restore recorded slot enrollment before retrying dispatch")
+			}
+			if err := s.checkComputeCapacity(ctx, *w.Slot, false); err != nil {
+				return false, err
+			}
+			err = s.compute.request(ctx, "POST", "/v1/jobs"+workspaceQuery, workspaceJob(run.Job, w.ID, *w.Slot, s.compute.config.Image, run.Script, run == w.Cleanup), nil)
 		}
 		if err != nil {
 			return false, err
@@ -731,12 +751,63 @@ func (s *server) advanceWorkspace(ctx context.Context, w *workspace, claim func(
 			if errors.Is(err, errWorkerOffline) {
 				return false, err
 			}
-			if !s.computeEligible(w.Slot.Node) || errors.Is(err, errComputeIneligible) || errors.Is(err, errComputeHeadroom) || errors.Is(err, errWorkerPressure) {
+			if errors.Is(err, errComputeIneligible) || errors.Is(err, errComputeHeadroom) || errors.Is(err, errWorkerPressure) {
 				run.Phase = "stopping"
 				run.Reason = "paused to protect worker capacity or placement"
+			} else if err != nil {
+				return false, err
 			}
 		}
-		return false, s.observeComputeRun(ctx, run)
+		err := s.observeComputeRun(ctx, run)
+		if run == w.Cleanup && errors.Is(err, errNomadMissing) {
+			run.Phase = "dispatching" // scrub is idempotent and guarded by the workspace lease
+			return false, err
+		}
+		if run != w.Cleanup && run.Phase == "stopping" && (errors.Is(err, errNomadMissing) || errors.Is(err, errTerminationUnknown)) {
+			return false, s.fenceRun(ctx, w, run, claim)
+		}
+		return false, err
 	}
 	return false, nil
+}
+
+// Only the original worker can prove a lost command no longer owns its disk.
+// The trusted fence job takes the same slot lock and permanently consumes the
+// original execution ID. Failed or disconnected probes never release a slot.
+func (s *server) fenceRun(ctx context.Context, w *workspace, run *computeRun, claim func() error) error {
+	if run.FenceJob == "" {
+		run.FenceJob = "fence-" + computeID()
+		if err := claim(); err != nil {
+			return err
+		}
+	}
+	fence := computeRun{Job: run.FenceJob, Phase: "submitted"}
+	err := s.observeComputeRun(ctx, &fence)
+	if errors.Is(err, errNomadMissing) {
+		if !slices.Contains(s.compute.config.Slots, *w.Slot) {
+			return errors.New("restore recorded slot enrollment before fencing the original command")
+		}
+		if err := s.checkComputeCapacity(ctx, *w.Slot, false); err != nil {
+			return err
+		}
+		err = s.compute.request(ctx, "POST", "/v1/jobs"+workspaceQuery, workspaceOperationJob(fence.Job, w.ID, *w.Slot, s.compute.config.Image, run.Job, "fence"), nil)
+	}
+	if errors.Is(err, errTerminationUnknown) {
+		// A second probe is harmless: both consume the same original ID under the volume lock.
+		run.FenceJob = ""
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if fence.Phase == "done" {
+		run.Phase = "paused"
+		run.Reason = "Worker fenced the original execution ID; inspect saved files, command outcome unknown"
+		run.Script = ""
+		return nil
+	}
+	if fence.Phase == "failed" {
+		run.FenceJob = ""
+	}
+	return errors.New("waiting for the original worker to confirm the command has stopped")
 }

@@ -26,6 +26,9 @@ func withCredentialVersion(cfg pool.Config, name string, v *credentialVersion) (
 		if app.Name != name {
 			continue
 		}
+		if v.ReplacesLegacy {
+			app.SecretEnv = false
+		}
 		if len(v.Keys) > 0 && app.SecretEnv {
 			return cfg, errors.New("Managed secrets conflict with the legacy secret file mount")
 		}
@@ -72,10 +75,13 @@ func (s *server) renderAppJob(ctx context.Context, cfg pool.Config, name string)
 
 // Called with deployMu held. Immutable task-scoped paths preserve the exact
 // values used by previous allocations, even if an apply fails or is rolled back.
-func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app pool.App, rollback bool) (string, error) {
+func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app pool.App, rollback bool, confirmed credentialConfirmation) (string, error) {
 	d, index, err := s.credentialDocument(ctx, app.Name)
 	if err != nil {
 		return "", err
+	}
+	if confirmed.Revision != d.Revision || (rollback && (d.Previous == nil || d.Previous.ID != confirmed.PreviousID)) {
+		return "", errCredentialChanged
 	}
 	if d.Revision == "" {
 		return "", errors.New("Save credentials before applying")
@@ -104,6 +110,7 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	if err != nil && !errors.Is(err, errNomadMissing) {
 		return "", errors.New("Cannot checkpoint existing job; no deployment attempted")
 	}
+	var items map[string]string
 	var version *credentialVersion
 	if rollback {
 		if d.Previous == nil {
@@ -112,7 +119,8 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		version = d.Previous
 	} else {
 		version = &credentialVersion{ID: freshCredentialID(), DraftRevision: d.Revision, Keys: credentialKeys(d.Values), Registry: d.Registry}
-		items := map[string]string{"myprod_version": version.ID}
+		version.ReplacesLegacy = app.SecretEnv && len(version.Keys) > 0 || d.Active != nil && d.Active.ReplacesLegacy
+		items = map[string]string{"myprod_version": version.ID}
 		for k, v := range d.Values {
 			items["env_"+k] = v
 		}
@@ -124,6 +132,9 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 			connection, ok := catalog[d.Registry]
 			if !ok {
 				return "", errors.New("Saved registry connection no longer exists")
+			}
+			if connection.Revision != confirmed.RegistryRevision {
+				return "", errCredentialChanged
 			}
 			if e := testGHCRPull(ctx, connection, app.Image); e != nil {
 				return "", e
@@ -137,10 +148,11 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		if len(raw) > 48000 {
 			return "", errors.New("Applied credentials exceed 48 KB")
 		}
-		path := runtimePath(app.Name, version.ID)
-		if e := s.secretRequest(ctx, "PUT", "/v1/var/"+path+"?cas=0", nomadVariable{Path: path, Items: items}, nil); e != nil {
-			return "", e
-		}
+	}
+	activated := d
+	activated.Previous, activated.Active = d.Active, version
+	if _, err := credentialRecordBytes(activated); err != nil {
+		return "", err
 	}
 	candidate, err := withCredentialVersion(cfg, app.Name, version)
 	if err != nil {
@@ -180,6 +192,24 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		}
 		return dir.Sync()
 	}
+	if items != nil {
+		path := runtimePath(app.Name, version.ID)
+		if err := s.secretRequest(ctx, "PUT", "/v1/var/"+path+"?cas=0", nomadVariable{Path: path, Items: items}, nil); err != nil {
+			if clearErr := clearGuard(); clearErr != nil {
+				return "", clearErr
+			}
+			return "", err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		if clearErr := clearGuard(); clearErr != nil {
+			return "", clearErr
+		}
+		return "", err
+	}
+	// Once submission begins, verify or recover even if the initiating browser closes.
+	ctx, cancelDeployment := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancelDeployment()
 	checkpoint := d
 	pointerAttempted := false
 	out, deployErr := s.nomad(ctx, "job", "run", "-detach", temp+"/"+file.Path)
@@ -191,10 +221,8 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		}
 	}
 	if deployErr == nil {
-		d.Previous = d.Active
-		d.Active = version
 		pointerAttempted = true
-		deployErr = s.writeCredentialRecord(ctx, draftPath(app.Name), index, d)
+		deployErr = s.writeCredentialRecord(ctx, draftPath(app.Name), index, activated)
 	}
 	if deployErr != nil {
 		// A disconnected browser must not prevent recovery of the checkpointed job.
@@ -203,7 +231,9 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 		if len(previousJob) > 0 {
 			var registered struct{ EvalID string }
 			e := s.secretRequest(recovery, "POST", "/v1/jobs", map[string]any{"Job": previousJob}, &registered)
-			if e == nil && registered.EvalID != "" {
+			if e == nil && s.healthyCheckpointUnchanged(recovery, app.Name, previousJob) {
+				// Re-registering an unchanged job can create no new allocations.
+			} else if e == nil && registered.EvalID != "" {
 				_, e = s.verifyJobDeployment(recovery, app.Name, "", registered.EvalID)
 			} else if e == nil {
 				e = errors.New("missing restore evaluation")
@@ -211,7 +241,7 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 			if e != nil {
 				return "", errors.New("Credential deployment failed; automatic job restoration could not be verified. Operator attention required")
 			}
-		} else if _, e := s.nomad(recovery, "job", "stop", "-purge", app.Name); e != nil {
+		} else if e := s.purgeExactAppJob(recovery, app.Name); e != nil {
 			return "", errors.New("Initial credential deployment failed and cleanup could not be verified. Operator attention required")
 		}
 		if pointerAttempted {
@@ -255,6 +285,56 @@ func (s *server) deployCredentials(ctx context.Context, cfg pool.Config, app poo
 	}
 	log.Printf("credential_audit action=apply app=%s version=%s rollback=%t", app.Name, version.ID, rollback)
 	return fmt.Sprintf("Applied credential version %s to %s. Healthy allocation verified; other apps were not changed.", version.ID, app.Name), nil
+}
+
+// Prove a no-op restoration using the unchanged job index and the healthy
+// allocation's job version. A healthy allocation from an older job is insufficient.
+func (s *server) healthyCheckpointUnchanged(ctx context.Context, name string, previous json.RawMessage) bool {
+	type jobIdentity struct {
+		ID             string
+		JobModifyIndex uint64
+		Version        *uint64
+		Stop           bool
+	}
+	var checkpoint, live jobIdentity
+	if json.Unmarshal(previous, &checkpoint) != nil || checkpoint.ID != name || checkpoint.JobModifyIndex == 0 || checkpoint.Version == nil || checkpoint.Stop {
+		return false
+	}
+	if s.secretRequest(ctx, "GET", "/v1/job/"+name, nil, &live) != nil || live.ID != name || live.JobModifyIndex != checkpoint.JobModifyIndex || live.Version == nil || *live.Version != *checkpoint.Version || live.Stop {
+		return false
+	}
+	var allocs []struct {
+		JobID, Namespace, ClientStatus, DesiredStatus string
+		JobVersion                                    *uint64
+		DeploymentStatus                              *struct{ Healthy *bool }
+	}
+	if s.secretRequest(ctx, "GET", "/v1/job/"+name+"/allocations", nil, &allocs) != nil {
+		return false
+	}
+	for _, a := range allocs {
+		if a.Namespace == "default" && a.JobID == name && a.JobVersion != nil && *a.JobVersion == *checkpoint.Version && a.DesiredStatus == "run" && a.ClientStatus == "running" && a.DeploymentStatus != nil && a.DeploymentStatus.Healthy != nil && *a.DeploymentStatus.Healthy {
+			return true
+		}
+	}
+	return false
+}
+
+// The HTTP endpoint addresses an exact job ID. A missing job is success for
+// a retried deletion, including a retry after credential cleanup failed.
+func (s *server) purgeExactAppJob(ctx context.Context, name string) error {
+	request := s.secretRequest
+	if request == nil {
+		var err error
+		request, err = newNomadSecretClient()
+		if err != nil {
+			return err
+		}
+	}
+	err := request(ctx, "DELETE", "/v1/job/"+name+"?purge=true", nil, nil)
+	if errors.Is(err, errNomadMissing) {
+		return nil
+	}
+	return err
 }
 
 // Managed task diagnostics may contain third-party registry/task error text.
