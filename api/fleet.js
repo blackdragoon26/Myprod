@@ -20,7 +20,7 @@ export default async function handler(request, response) {
   let url;
   try {
     url = new URL("/api/nodes", collector);
-    if (!["https:", "http:"].includes(url.protocol)) throw new Error("invalid collector protocol");
+    if (url.protocol !== "https:") throw new Error("collector URL must use HTTPS");
     url.searchParams.set("token", token);
   } catch {
     response.status(503).json({ error: "Fleet collector configuration is invalid" });
@@ -72,7 +72,7 @@ async function hasClerkSession(authorization) {
         typeof claims.sid !== "string" || !claims.sid || typeof claims.sub !== "string" || !claims.sub ||
         claims.sts === "pending") return false;
 
-    if (cachedKeys?.issuer !== issuer || cachedKeys.expires <= Date.now()) {
+    const refreshKeys = async () => {
       const jwks = await fetch(`${issuer}/.well-known/jwks.json`, {
         redirect: "error",
         signal: AbortSignal.timeout(4000),
@@ -80,9 +80,23 @@ async function hasClerkSession(authorization) {
       if (!jwks.ok) return false;
       const { keys } = await jwks.json();
       if (!Array.isArray(keys)) return false;
-      cachedKeys = { issuer, keys, expires: Date.now() + 60_000 };
+      cachedKeys = { issuer, keys, fetched: Date.now(), expires: Date.now() + 60_000 };
+      return true;
+    };
+    const findKey = () => cachedKeys.keys.find((candidate) => candidate.kid === kid && candidate.kty === "RSA");
+
+    if (cachedKeys?.issuer !== issuer || cachedKeys.expires <= Date.now()) {
+      if (!await refreshKeys()) return false;
     }
-    const key = cachedKeys.keys.find((candidate) => candidate.kid === kid && candidate.kty === "RSA");
+    let key = findKey();
+    if (!key && Date.now() - cachedKeys.fetched >= 5_000) {
+      // Unknown kid, likely a Clerk signing-key rotation: one rate-limited refresh, then retry.
+      if (!await refreshKeys()) return false;
+      key = findKey();
+    }
+
+    // Recheck expiry after any network delay, so a token that expired mid-fetch is rejected.
+    if (claims.exp <= Date.now() / 1000) return false;
     return Boolean(key && verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), { key, format: "jwk" }, Buffer.from(signature, "base64url")));
   } catch {
     return false;
