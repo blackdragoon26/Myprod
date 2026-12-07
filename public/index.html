@@ -634,6 +634,25 @@
       #compute-create { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); justify-content: stretch; }
       #compute-create button { grid-column: 1 / -1; justify-self: start; }
     }
+    .agent-fleet { min-width: 0; }
+    .agent-fleet + .agent-fleet { margin-top: 12px; }
+    .agent-fleet .table-wrap { width: 100%; overflow-x: auto; }
+    .agent-fleet h4 { margin: 12px 0 6px; font-weight: 500; }
+    .agent-log {
+      min-height: 0;
+      max-height: 16rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
   </style>
 </head>
 <body>
@@ -744,6 +763,14 @@
               <span id="fleet-status" class="muted" role="status"></span>
             </div>
             <div id="fleet-nodes" class="pool-node-grid"></div>
+          </section>
+
+          <section id="agents-panel" class="span-12 card" aria-labelledby="agents-title" hidden>
+            <div class="card-head">
+              <h2 id="agents-title">Agent fleets</h2>
+              <span id="agents-status" class="muted" role="status"></span>
+            </div>
+            <div id="agents-list"></div>
           </section>
 
           <section id="compute-panel" class="span-12 card" hidden>
@@ -1222,6 +1249,7 @@
       lockAgent.hidden = !agentConnected;
       lockAgent.textContent = signedIn ? "Sign out" : "Lock";
       syncFleetPanel(signedIn ? window.Clerk.session : null);
+      syncAgentsPanel(signedIn ? window.Clerk.session : null);
     }
 
     function loadClerkScript(src, attributes = {}) {
@@ -2588,6 +2616,35 @@
       poll();
     }
 
+    const agentsPanel = document.getElementById("agents-panel");
+    const agentsList = document.getElementById("agents-list");
+    const agentsStatus = document.getElementById("agents-status");
+    let agentsPoller;
+
+    function syncAgentsPanel(session) {
+      if (agentsPoller?.sessionId === session?.id) return;
+      agentsPoller?.stop();
+      agentsPoller = undefined;
+      if (!session) {
+        agentsPanel.hidden = true;
+        return;
+      }
+      const controller = globalThis.AgentFleets?.mount({
+        panel: agentsPanel,
+        list: agentsList,
+        status: agentsStatus,
+        getToken: () => window.Clerk.session?.getToken(),
+        fetch: (...a) => fetch(...a),
+        setInterval: (...a) => setInterval(...a),
+        clearInterval: (...a) => clearInterval(...a)
+      });
+      if (controller) {
+        agentsPoller = { sessionId: session.id, stop() { controller.stop(); } };
+      } else {
+        agentsPanel.hidden = true;
+      }
+    }
+
     const computePanel = document.getElementById("compute-panel");
     const computeResult = document.getElementById("compute-result");
     const computeMessage = document.getElementById("compute-message");
@@ -2861,5 +2918,6 @@
     initializeClerkAuth().finally(refreshAll);
   </script>
   <script src="/credentials.js"></script>
+  <script src="/agent-fleets.js"></script>
 </body>
 </html>

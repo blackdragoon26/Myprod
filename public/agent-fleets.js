@@ -1,9 +1,10 @@
-/* Pure renderer for agent fleet snapshots.
+/* Pure renderer and poller for agent fleet snapshots.
  *
- * Loads without touching the DOM. The dashboard only needs:
+ * Loads without touching the DOM. The dashboard uses:
  *   globalThis.AgentFleets.render(snapshot, now) -> string
- * Everything it emits is escaped, so hostile task ids, summaries and log lines
- * stay inert. Malformed snapshots degrade to a short "No agent fleet data"
+ *   globalThis.AgentFleets.mount(options) -> { stop() }
+ * Everything render emits is escaped, so hostile task ids, summaries and log
+ * lines stay inert. Malformed snapshots degrade to a short "No agent fleet data"
  * block instead of throwing.
  */
 (function () {
@@ -167,5 +168,116 @@
     }
   }
 
-  globalThis.AgentFleets = { render: render };
+  function mount(options) {
+    var opts = isObject(options) ? options : {};
+    var panel = opts.panel;
+    var list = opts.list;
+    var status = opts.status;
+    var getToken = opts.getToken;
+    var fetchFn = opts.fetch;
+    var setIntervalFn = opts.setInterval;
+    var clearIntervalFn = opts.clearInterval;
+    var intervalMs = isFiniteNumber(opts.intervalMs) && opts.intervalMs > 0 ? opts.intervalMs : 5000;
+
+    var stopped = false;
+    var forbidden = false;
+    var pending = false;
+    var controller = null;
+    var timer = null;
+    var timerActive = false;
+
+    function setStatus(message) {
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    function clearTimer() {
+      if (!timerActive) return;
+      timerActive = false;
+      var id = timer;
+      timer = null;
+      clearIntervalFn(id);
+    }
+
+    function showUnavailable() {
+      list.innerHTML = "";
+      setStatus("Agent fleets are unavailable.");
+    }
+
+    async function poll() {
+      if (stopped || forbidden || pending) return;
+      pending = true;
+      var currentController = new AbortController();
+      var signal = currentController.signal;
+      controller = currentController;
+      try {
+        var token = await getToken();
+        if (stopped || signal.aborted) return;
+        if (typeof token !== "string" || !token.trim()) {
+          showUnavailable();
+          return;
+        }
+        var response = await fetchFn("/api/agents", {
+          cache: "no-store",
+          signal: signal,
+          headers: { authorization: "Bearer " + token }
+        });
+        if (stopped || signal.aborted) return;
+        if (response.status === 403) {
+          forbidden = true;
+          clearTimer();
+          list.innerHTML = "";
+          setStatus("You are not allowed to view agent fleets.");
+          return;
+        }
+        if (!response.ok) {
+          showUnavailable();
+          return;
+        }
+        var data = await response.json();
+        if (stopped || signal.aborted) return;
+        if (!isObject(data) || !Array.isArray(data.snapshots)) {
+          showUnavailable();
+          return;
+        }
+        if (data.snapshots.length === 0) {
+          list.innerHTML = "";
+          setStatus("No agent fleets reporting.");
+        } else {
+          list.innerHTML = data.snapshots.map(function (snapshot) {
+            return render(snapshot, data.now);
+          }).join("");
+          setStatus("");
+        }
+      } catch (error) {
+        if (stopped || signal.aborted) return;
+        showUnavailable();
+      } finally {
+        if (controller === currentController) {
+          controller = null;
+        }
+        pending = false;
+      }
+    }
+
+    panel.hidden = false;
+    timer = setIntervalFn(poll, intervalMs);
+    timerActive = true;
+    poll();
+
+    return {
+      stop: function () {
+        stopped = true;
+        clearTimer();
+        if (controller) {
+          controller.abort();
+          controller = null;
+        }
+        panel.hidden = true;
+        list.innerHTML = "";
+        setStatus("");
+      }
+    };
+  }
+
+  globalThis.AgentFleets = { render: render, mount: mount };
 })();
