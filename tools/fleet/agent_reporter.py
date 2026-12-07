@@ -8,8 +8,10 @@ files. Every run builds one snapshot document::
     {"kind": "agent-fleets", "hostname": "...", "generated_at": 1700000000.0,
      "fleets": [...]}
 
-Fleet homes are only ever read: sqlite is opened through a ``mode=ro`` URI and
-nothing is created, moved or written inside a fleet home.
+Fleet homes are opened read-only: sqlite is opened through a ``mode=ro`` URI;
+for a WAL database sqlite itself may create the standard ``fleet.db-wal`` and
+``fleet.db-shm`` sidecar files, as any reader does. The reporter writes nothing
+else there.
 
 Usage
 -----
@@ -48,6 +50,7 @@ of each list. Counts and totals are always preserved.
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -66,29 +69,69 @@ POST_TIMEOUT = 10
 LOG_READ_BYTES = 256 * 1024
 LINE_MAX_CHARS = 300
 SUMMARY_MAX_CHARS = 120
+MULTILINE_MAX_CHARS = 8192
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 _BEARER = re.compile(r"(?i)\b(bearer)(\s+)([^\s,;\"']+)")
 _BASIC = re.compile(r"(?i)\b(authorization:[ \t]*basic)([ \t]+)([^\s,;\"']+)")
-_CRED_SUFFIX = r"(?:token|secret|password|passwd|pwd|api[_-]?key|(?:secret|access|private)[_-]key)"
+_CRED_SUFFIX = r"(?:token|secret|password|passwd|pwd|api[_-]?key|(?:secret|access|private)[_-]key|auth[_-]config)"
 _CRED_IDENT = r"[A-Za-z0-9_.-]*" + _CRED_SUFFIX
+_CRED_NAME = r"(\"" + _CRED_IDENT + r"\"|'" + _CRED_IDENT + r"'|(?<![A-Za-z0-9_.-])(?<!://)" + _CRED_IDENT + r")"
 _CREDENTIAL = re.compile(
     r"(?i)"
-    r"(\"" + _CRED_IDENT + r"\"|'" + _CRED_IDENT + r"'|(?<![A-Za-z0-9_.-])(?<!://)" + _CRED_IDENT + r")"
-    r"([ \t]*[:=][ \t]*)"
-    r"(?:\"((?:\\.|[^\"\\])+|[^\"]+)\"|'((?:\\.|[^'\\])+|[^']+)'|([^\s,;\"'&]+))"
+    + _CRED_NAME
+    + r"([ \t]*[:=][ \t]*)"
+    + r"(?:"
+    + r"\"((?:\\.|[^\"\\])+)\""
+    + r"|\$'((?:\\.|[^'\\])+)'"
+    + r"|'((?:\\.|[^'\\])+|[^']+)'"
+    + r"|\"((?:\\.|[^\"\\\r\n])+\\?)$"
+    + r"|\$'((?:\\.|[^'\\\r\n])+\\?)$"
+    + r"|'([^'\r\n]+)$"
+    + r"|(?!\$')([^\s,;\"'&]+)"
+    + r")"
+)
+_JSON_AUTH = re.compile(
+    r"(?i)"
+    r"(\"auth\")"
+    r"([ \t]*:[ \t]*)"
+    r"(?:\"((?:\\.|[^\"\\])+)\"|\"((?:\\.|[^\"\\\r\n])+\\?)$)"
+)
+_MULTILINE_CRED = re.compile(
+    r"(?i)"
+    + _CRED_NAME
+    + r"([ \t]*[:=][ \t]*)"
+    + r"(?:"
+    + r"\"((?:\\[\s\S]|[^\"\\]){1,%d})\"" % MULTILINE_MAX_CHARS
+    + r"|\$'((?:\\[\s\S]|[^'\\]){1,%d})'" % MULTILINE_MAX_CHARS
+    + r"|'([^']{1,%d})'" % MULTILINE_MAX_CHARS
+    + r")"
+)
+_MULTILINE_JSON_AUTH = re.compile(
+    r"(?i)"
+    r"(\"auth\")"
+    r"([ \t]*:[ \t]*)"
+    r"\"((?:\\[\s\S]|[^\"\\]){1,%d})\"" % MULTILINE_MAX_CHARS
 )
 _FLAG_SUFFIX = r"(?:token|secret|password|passwd|api[_-]?key)"
 _CLI_FLAG = re.compile(
     r"(?i)"
     r"(?<![A-Za-z0-9_./=-])(-{1,2}(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?" + _FLAG_SUFFIX + r")"
     r"(=|[ \t]+(?![:=]))"
-    r"(?:\"((?:\\.|[^\"\\])+|[^\"]+)\"|'((?:\\.|[^'\\])+|[^']+)'|([^\s\"'-][^\s\"']*))"
+    r"(?:"
+    r"\"((?:\\.|[^\"\\])+)\""
+    r"|\$'((?:\\.|[^'\\])+)'"
+    r"|'((?:\\.|[^'\\])+|[^']+)'"
+    r"|\"((?:\\.|[^\"\\\r\n])+\\?)$"
+    r"|\$'((?:\\.|[^'\\\r\n])+\\?)$"
+    r"|'([^'\r\n]+)$"
+    r"|(?!\$')([^\s\"'-][^\s\"']*)"
+    r")"
 )
 _COOKIE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])((?:set-)?cookie:[ \t]*)(\S[^\r\n]*)")
 _URL_CRED = re.compile(
-    r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://[^\s/@:\"'<>?#\[\]{}()\\,;&]*:)"
-    r"([^\s/@\"'<>?#\[\]{}()\\,;&]+)(@)"
+    r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://[^\s/?#@:\"<>\\\[\]{}]*:)"
+    r"([^\s/?#@\"<>\\\[\]{}]+)(@)"
 )
 _SK_LIVE = re.compile(r"sk_(?:live|test)_[A-Za-z0-9]+")
 _SK_KEY = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")
@@ -104,12 +147,21 @@ _BASE64_LINE = re.compile(r"^[A-Za-z0-9+/=]{20,}$")
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+class _SnapshotTooLarge(Exception):
+    pass
+
+
 def main(argv=None):
     args, fleets = _parse_args(sys.argv[1:] if argv is None else argv)
     token = os.environ.get("FLEET_TOKEN") or None
 
     if args.print_snapshot:
-        sys.stdout.write(_snapshot(fleets, args, token).decode("utf-8") + "\n")
+        try:
+            payload = _snapshot(fleets, args, token)
+        except _SnapshotTooLarge as exc:
+            _note(str(exc))
+            return 1
+        sys.stdout.write(payload.decode("utf-8") + "\n")
         sys.stdout.flush()
         return 0
 
@@ -123,7 +175,12 @@ def main(argv=None):
 
     url = _collector_url(base, args.path, token)
     if args.once:
-        ok, detail = _post(url, _snapshot(fleets, args, token), token)
+        try:
+            payload = _snapshot(fleets, args, token)
+        except _SnapshotTooLarge as exc:
+            _note(str(exc))
+            return 1
+        ok, detail = _post(url, payload, token)
         if ok:
             return 0
         _note("post failed: %s" % detail)
@@ -132,9 +189,20 @@ def main(argv=None):
     interval = args.interval if args.interval > 0 else 1.0
     try:
         while True:
-            ok, detail = _post(url, _snapshot(fleets, args, token), token)
-            if not ok:
-                _note("post failed: %s" % detail)
+            try:
+                payload = _snapshot(fleets, args, token)
+            except _SnapshotTooLarge as exc:
+                _note(str(exc))
+            except Exception as exc:
+                _note("snapshot failed: %s" % _scrub(exc, token))
+            else:
+                try:
+                    ok, detail = _post(url, payload, token)
+                except Exception as exc:
+                    _note("post failed: %s" % _scrub(exc, token))
+                else:
+                    if not ok:
+                        _note("post failed: %s" % detail)
             time.sleep(interval)
     except KeyboardInterrupt:
         return 0
@@ -349,6 +417,7 @@ def _tail(path, count, token):
     if offset:
         newline = text.find("\n")
         text = "" if newline < 0 else text[newline + 1:]
+    text = _redact_multiline(text)
     lines = [_ANSI.sub("", line).replace("\x1b", "") for line in text.splitlines()]
     return [line[:LINE_MAX_CHARS] for line in _redact_block(lines, token)[-count:]]
 
@@ -382,8 +451,48 @@ def _redact_credential(match):
     if match.group(3) is not None:
         return prefix + '"' + REDACTED + '"'
     if match.group(4) is not None:
+        return prefix + "$'" + REDACTED + "'"
+    if match.group(5) is not None:
         return prefix + "'" + REDACTED + "'"
+    if match.group(6) is not None:
+        return prefix + '"' + REDACTED
+    if match.group(7) is not None:
+        return prefix + "$'" + REDACTED
+    if match.group(8) is not None:
+        return prefix + "'" + REDACTED
     return prefix + REDACTED
+
+
+def _redact_json_auth(match):
+    prefix = match.group(1) + match.group(2)
+    if match.group(3) is not None:
+        return prefix + '"' + REDACTED + '"'
+    return prefix + '"' + REDACTED
+
+
+def _redact_multiline_match(match):
+    prefix = match.group(1) + match.group(2)
+    for idx, open_q, close_q in ((3, '"', '"'), (4, "$'", "'"), (5, "'", "'")):
+        value = match.group(idx)
+        if value is not None:
+            if ("\n" not in value and "\r" not in value) or len(value) > MULTILINE_MAX_CHARS:
+                return match.group(0)
+            return prefix + open_q + REDACTED + close_q
+    return match.group(0)
+
+
+def _redact_multiline_auth(match):
+    value = match.group(3)
+    if ("\n" not in value and "\r" not in value) or len(value) > MULTILINE_MAX_CHARS:
+        return match.group(0)
+    return match.group(1) + match.group(2) + '"' + REDACTED + '"'
+
+
+def _redact_multiline(text):
+    if "\n" not in text and "\r" not in text:
+        return text
+    text = _MULTILINE_CRED.sub(_redact_multiline_match, text)
+    return _MULTILINE_JSON_AUTH.sub(_redact_multiline_auth, text)
 
 
 def _redact(text, token):
@@ -396,6 +505,7 @@ def _redact(text, token):
     text = _BEARER.sub(lambda m: m.group(1) + m.group(2) + REDACTED, text)
     text = _BASIC.sub(lambda m: m.group(1) + m.group(2) + REDACTED, text)
     text = _CLI_FLAG.sub(_redact_credential, text)
+    text = _JSON_AUTH.sub(_redact_json_auth, text)
     text = _CREDENTIAL.sub(_redact_credential, text)
     for pattern in (_SK_LIVE, _SK_KEY, _GH_TOKEN, _AKIA, _JWT):
         text = pattern.sub(REDACTED, text)
@@ -403,7 +513,7 @@ def _redact(text, token):
 
 
 def _summary(text, token):
-    lines = _text(text).splitlines()
+    lines = _redact_multiline(_text(text)).splitlines()
     first = lines[0] if lines else ""
     return _redact(" ".join(first.split()), token)[:SUMMARY_MAX_CHARS]
 
@@ -439,6 +549,8 @@ def _fit(document, max_bytes):
     data = _encode(document)
     while len(data) + 1 > limit and _shrink(document):
         data = _encode(document)
+    if len(data) + 1 > limit:
+        raise _SnapshotTooLarge("snapshot exceeds --max-bytes (%d > %d)" % (len(data) + 1, limit))
     return data
 
 
@@ -481,7 +593,7 @@ def _post(url, payload, token):
         return False, "HTTP %s" % exc.code
     except urllib.error.URLError as exc:
         return False, _scrub("cannot reach collector: %s" % exc.reason, token)
-    except (OSError, ValueError) as exc:
+    except (http.client.HTTPException, OSError, ValueError) as exc:
         return False, _scrub("post error: %s" % exc, token)
     if 200 <= int(status or 0) < 300:
         return True, ""
