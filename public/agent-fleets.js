@@ -1,0 +1,171 @@
+/* Pure renderer for agent fleet snapshots.
+ *
+ * Loads without touching the DOM. The dashboard only needs:
+ *   globalThis.AgentFleets.render(snapshot, now) -> string
+ * Everything it emits is escaped, so hostile task ids, summaries and log lines
+ * stay inert. Malformed snapshots degrade to a short "No agent fleet data"
+ * block instead of throwing.
+ */
+(function () {
+  "use strict";
+
+  var STATUS_ORDER = [
+    "running",
+    "reviewing",
+    "review_pending",
+    "queued",
+    "ready",
+    "escalated",
+    "rejected"
+  ];
+  var STALE_AFTER = 30;
+
+  function isObject(value) {
+    return typeof value === "object" && value !== null;
+  }
+
+  function isFiniteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+
+  function text(value, fallback) {
+    if (typeof value === "string") return value;
+    if (isFiniteNumber(value)) return String(value);
+    if (typeof value === "boolean") return value ? "true" : "false";
+    return fallback;
+  }
+
+  function escapeHTML(value) {
+    return text(value, "").replace(/[&<>"']/g, function (char) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char];
+    });
+  }
+
+  function toCount(value) {
+    if (isFiniteNumber(value)) return Math.trunc(value);
+    if (typeof value === "string" && value.trim() !== "") {
+      var parsed = Number(value);
+      return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+    }
+    return null;
+  }
+
+  function duration(seconds) {
+    var span = Math.abs(seconds);
+    if (span < 60) return Math.round(span) + "s";
+    if (span < 3600) return Math.round(span / 60) + "m";
+    if (span < 86400) return Math.round(span / 3600) + "h";
+    return Math.round(span / 86400) + "d";
+  }
+
+  function ago(now, then) {
+    if (!isFiniteNumber(then)) return "unknown";
+    var delta = now - then;
+    if (!isFiniteNumber(delta)) return "unknown";
+    return duration(delta) + (delta >= 0 ? " ago" : " from now");
+  }
+
+  function countPills(counts) {
+    var source = isObject(counts) ? counts : {};
+    var known = STATUS_ORDER.filter(function (status) {
+      return Object.prototype.hasOwnProperty.call(source, status);
+    });
+    var rest = Object.keys(source).filter(function (status) {
+      return STATUS_ORDER.indexOf(status) < 0;
+    }).sort();
+    return known.concat(rest).map(function (status) {
+      var count = toCount(source[status]);
+      if (count === null) return "";
+      return '<span class="pill" data-count="' + escapeHTML(status) + '">' +
+        escapeHTML(status) + " " + count + "</span>";
+    }).join("");
+  }
+
+  function taskTable(tasks, now) {
+    var rows = tasks.map(function (task) {
+      var entry = isObject(task) ? task : {};
+      var id = text(entry.id, "unknown");
+      var status = text(entry.status, "unknown");
+      return '<tr data-task="' + escapeHTML(id) + '" data-status="' + escapeHTML(status) + '">' +
+        '<td class="mono">' + escapeHTML(id) + "</td>" +
+        "<td>" + escapeHTML(status) + "</td>" +
+        '<td class="mono">' + escapeHTML(text(entry.revisions, "unknown")) + "</td>" +
+        "<td>" + escapeHTML(text(entry.summary, "no summary")) + "</td>" +
+        '<td class="muted">' + escapeHTML(ago(now, entry.last_activity)) + "</td>" +
+        "</tr>";
+    }).join("");
+    return '<div class="table-wrap"><table>' +
+      "<thead><tr><th>Task</th><th>Status</th><th>Rev</th><th>Summary</th><th>Last activity</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody></table></div>";
+  }
+
+  function liveBlocks(live, now) {
+    return live.map(function (entry) {
+      var item = isObject(entry) ? entry : {};
+      var taskId = text(item.task_id, "unknown");
+      var kind = text(item.kind, "unknown");
+      var provider = text(item.provider, "unknown");
+      var lines = Array.isArray(item.lines) ? item.lines : [];
+      var body = lines.map(function (line) {
+        return escapeHTML(line);
+      }).join("\n");
+      return '<h4 class="muted mono">' + escapeHTML(
+        provider + " \u00b7 " + kind + " \u00b7 " + taskId + " \u00b7 " + ago(now, item.mtime)
+      ) + "</h4>" +
+        '<pre class="agent-log" data-task="' + escapeHTML(taskId) +
+        '" data-kind="' + escapeHTML(kind) + '">' + body + "</pre>";
+    }).join("");
+  }
+
+  function renderFleet(fleet, now) {
+    var entry = isObject(fleet) ? fleet : {};
+    var name = text(entry.name, "unnamed");
+    var available = entry.available !== false;
+    var tasks = Array.isArray(entry.tasks) ? entry.tasks : [];
+    var live = Array.isArray(entry.live) ? entry.live : [];
+
+    var html = '<section class="agent-fleet" data-fleet="' + escapeHTML(name) + '">' +
+      '<div class="card">' +
+      '<div class="card-head"><h3>' + escapeHTML(name) + "</h3>" +
+      '<div class="actions">' + countPills(entry.counts) + "</div></div>";
+
+    if (!available) {
+      html += '<p class="muted">Unavailable: ' +
+        escapeHTML(text(entry.error, "no error reported")) + "</p>";
+    }
+
+    if (tasks.length > 0) {
+      html += taskTable(tasks, now);
+    } else if (available) {
+      html += '<p class="muted">No tasks</p>';
+    }
+
+    html += liveBlocks(live, now);
+    html += "</div></section>";
+    return html;
+  }
+
+  function emptyBlock() {
+    return '<div class="card"><p class="muted">No agent fleet data</p></div>';
+  }
+
+  function render(snapshot, now) {
+    var current = isFiniteNumber(now) ? now : Date.now() / 1000;
+    try {
+      if (!isObject(snapshot) || !Array.isArray(snapshot.fleets)) return emptyBlock();
+      var generatedAt = snapshot.generated_at;
+      var html = "";
+      if (isFiniteNumber(generatedAt) && current - generatedAt > STALE_AFTER) {
+        html += '<p class="muted">Stale: snapshot is ' + duration(current - generatedAt) + " old.</p>";
+      }
+      html += snapshot.fleets.map(function (fleet) {
+        return renderFleet(fleet, current);
+      }).join("");
+      return html;
+    } catch (error) {
+      return emptyBlock();
+    }
+  }
+
+  globalThis.AgentFleets = { render: render };
+})();
