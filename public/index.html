@@ -2488,13 +2488,24 @@
     }
 
     function fleetStorage(value) {
+      if (value == null) return "Unavailable";
       const used = value?.used_bytes ?? value?.used;
       const total = value?.total_bytes ?? value?.total;
       if (Number.isFinite(used) && Number.isFinite(total)) {
-        const percent = value.percent ?? (total > 0 ? used / total * 100 : null);
+        const percent = Number.isFinite(value?.percent) ? value.percent : (total > 0 ? used / total * 100 : null);
         return `${formatBytes(used)} / ${formatBytes(total)}${Number.isFinite(percent) ? ` · ${fleetPercent(percent)}` : ""}`;
       }
-      return fleetPercent(value?.percent ?? value);
+      const percent = Number.isFinite(value) ? value : value?.percent;
+      if (Number.isFinite(percent)) return fleetPercent(percent);
+      return Number.isFinite(used) ? formatBytes(used) : "Unavailable";
+    }
+
+    function fleetBytes(pair) {
+      const used = pair?.used;
+      const total = pair?.total;
+      if (!Number.isFinite(used) && !Number.isFinite(total)) return null;
+      if (!Number.isFinite(total)) return formatBytes(used);
+      return fleetStorage({ used_bytes: Number.isFinite(used) ? used : 0, total_bytes: total });
     }
 
     function fleetUptime(seconds) {
@@ -2508,19 +2519,21 @@
     }
 
     function fleetNodeCard(node) {
-      const cores = node?.cpu_per_core ?? node?.cpu?.per_core;
-      const overall = node?.cpu_percent ?? node?.cpu?.percent ?? node?.cpu?.overall;
-      const gpu = node?.gpu ?? node?.gpu_percent;
+      const data = node ?? {};
+      const cores = data.cpu_cores ?? data.cpu_per_core ?? data.cpu?.per_core;
+      const overall = data.cpu_total ?? data.cpu_percent ?? data.cpu?.percent ?? data.cpu?.overall;
+      const gpu = data.gpu ?? data.gpu_percent;
       const gpus = Array.isArray(gpu) ? gpu : [gpu];
       const row = (label, value) => `<div class="status-row"><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`;
       return `<article class="pool-node-card">
-        <div class="pool-node-head"><h3>${escapeHTML(node?.hostname || "Unknown host")}</h3></div>
+        <div class="pool-node-head"><h3>${escapeHTML(data.hostname || "Unknown host")}</h3>${data.stale === true ? pill("Stale", "warn") : ""}</div>
         <dl class="status-list">
+          ${data.os ? row("OS", data.os) : ""}
           ${row("Overall CPU", fleetPercent(overall))}
           ${gpus.filter((device) => device != null).map((device) => row(device.name ? `GPU · ${device.name}` : "GPU", fleetPercent(device.percent ?? device.utilization ?? device))).join("")}
-          ${row("RAM", fleetStorage(node?.ram ?? node?.memory))}
-          ${row("Disk", fleetStorage(node?.disk))}
-          ${row("Uptime", fleetUptime(node?.uptime_seconds ?? node?.uptimeSeconds ?? node?.uptime))}
+          ${row("RAM", fleetBytes({ used: data.mem_used, total: data.mem_total }) ?? fleetStorage(data.ram ?? data.memory))}
+          ${row("Disk", fleetBytes({ used: data.disk_used, total: data.disk_total }) ?? fleetStorage(data.disk))}
+          ${row("Uptime", fleetUptime(data.uptime ?? data.uptime_seconds ?? data.uptimeSeconds))}
         </dl>
         <div><h4>CPU by core</h4>
           ${Array.isArray(cores) && cores.length
