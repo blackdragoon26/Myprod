@@ -280,4 +280,11 @@
   }
 
   globalThis.AgentFleets = { render: render, mount: mount };
+  if (typeof globalThis.onAgentFleetsReady === "function") {
+    try {
+      globalThis.onAgentFleetsReady();
+    } catch (error) {
+      // Ignore hook errors so AgentFleets remains loaded.
+    }
+  }
 })();

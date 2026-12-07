@@ -2644,6 +2644,7 @@
         agentsPanel.hidden = true;
       }
     }
+    globalThis.onAgentFleetsReady = () => syncAgentsPanel(clerkReady && window.Clerk?.isSignedIn ? window.Clerk.session : null);
 
     const computePanel = document.getElementById("compute-panel");
     const computeResult = document.getElementById("compute-result");
