@@ -155,7 +155,9 @@
     try {
       if (!isObject(snapshot) || !Array.isArray(snapshot.fleets)) return emptyBlock();
       var generatedAt = snapshot.generated_at;
-      var html = "";
+      var rawHost = typeof snapshot.hostname === "string" ? snapshot.hostname.trim() : "";
+      var host = escapeHTML(rawHost || "unknown host");
+      var html = '<h3 class="agent-host" data-host="' + host + '">' + host + "</h3>";
       if (isFiniteNumber(generatedAt) && current - generatedAt > STALE_AFTER) {
         html += '<p class="muted">Stale: snapshot is ' + duration(current - generatedAt) + " old.</p>";
       }
