@@ -500,6 +500,7 @@
     .pool-node-card .node-stat-list { display: grid; gap: 8px; }
     .pool-node-card .backend-row { overflow-wrap: anywhere; }
     .pool-node-card .backend-row a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+    .fleet-cores { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
     .pool-reveal { animation: pool-reveal .22s ease-out both; }
     @keyframes pool-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     .backend-reservations { display: grid; gap: 7px; padding-top: 13px; border-top: 1px solid var(--border); }
@@ -735,6 +736,14 @@
               <h2>Compute pool</h2>
             </div>
             <div id="resource-grid"></div>
+          </section>
+
+          <section id="fleet-panel" class="span-12 card" aria-labelledby="fleet-title" hidden>
+            <div class="card-head">
+              <h2 id="fleet-title">Fleet</h2>
+              <span id="fleet-status" class="muted" role="status"></span>
+            </div>
+            <div id="fleet-nodes" class="pool-node-grid"></div>
           </section>
 
           <section id="compute-panel" class="span-12 card" hidden>
@@ -1212,6 +1221,7 @@
       recoveryControls.hidden = agentConnected || !recoveryVisible;
       lockAgent.hidden = !agentConnected;
       lockAgent.textContent = signedIn ? "Sign out" : "Lock";
+      syncFleetPanel(signedIn ? window.Clerk.session : null);
     }
 
     function loadClerkScript(src, attributes = {}) {
@@ -2466,6 +2476,103 @@
         refresh.disabled = false;
         setButtonLoading(refresh, false);
       }
+    }
+
+    const fleetPanel = document.getElementById("fleet-panel");
+    const fleetNodes = document.getElementById("fleet-nodes");
+    const fleetStatus = document.getElementById("fleet-status");
+    let fleetPoller;
+
+    function fleetPercent(value) {
+      return Number.isFinite(value) ? `${boundedPercent(value).toFixed(1)}%` : "Unavailable";
+    }
+
+    function fleetStorage(value) {
+      const used = value?.used_bytes ?? value?.used;
+      const total = value?.total_bytes ?? value?.total;
+      if (Number.isFinite(used) && Number.isFinite(total)) {
+        const percent = value.percent ?? (total > 0 ? used / total * 100 : null);
+        return `${formatBytes(used)} / ${formatBytes(total)}${Number.isFinite(percent) ? ` · ${fleetPercent(percent)}` : ""}`;
+      }
+      return fleetPercent(value?.percent ?? value);
+    }
+
+    function fleetUptime(seconds) {
+      if (!Number.isFinite(seconds) || seconds < 0) return "Unavailable";
+      const days = Math.floor(seconds / 86400);
+      const hours = Math.floor(seconds / 3600) % 24;
+      const minutes = Math.floor(seconds / 60) % 60;
+      if (days) return `${days}d ${hours}h ${minutes}m`;
+      if (hours) return `${hours}h ${minutes}m`;
+      return minutes ? `${minutes}m` : `${Math.floor(seconds)}s`;
+    }
+
+    function fleetNodeCard(node) {
+      const cores = node?.cpu_per_core ?? node?.cpu?.per_core;
+      const overall = node?.cpu_percent ?? node?.cpu?.percent ?? node?.cpu?.overall;
+      const gpu = node?.gpu ?? node?.gpu_percent;
+      const gpus = Array.isArray(gpu) ? gpu : [gpu];
+      const row = (label, value) => `<div class="status-row"><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`;
+      return `<article class="pool-node-card">
+        <div class="pool-node-head"><h3>${escapeHTML(node?.hostname || "Unknown host")}</h3></div>
+        <dl class="status-list">
+          ${row("Overall CPU", fleetPercent(overall))}
+          ${gpus.filter((device) => device != null).map((device) => row(device.name ? `GPU · ${device.name}` : "GPU", fleetPercent(device.percent ?? device.utilization ?? device))).join("")}
+          ${row("RAM", fleetStorage(node?.ram ?? node?.memory))}
+          ${row("Disk", fleetStorage(node?.disk))}
+          ${row("Uptime", fleetUptime(node?.uptime_seconds ?? node?.uptimeSeconds ?? node?.uptime))}
+        </dl>
+        <div><h4>CPU by core</h4>
+          ${Array.isArray(cores) && cores.length
+            ? `<ul class="fleet-cores">${cores.map((percent, index) => `<li>${pill(`Core ${index + 1} · ${fleetPercent(percent)}`, "plain")}</li>`).join("")}</ul>`
+            : `<p class="muted">Unavailable</p>`}
+        </div>
+      </article>`;
+    }
+
+    function syncFleetPanel(session) {
+      if (fleetPoller?.sessionId === session?.id) return;
+      fleetPoller?.stop();
+      fleetPoller = undefined;
+      fleetPanel.hidden = !session;
+      fleetNodes.replaceChildren();
+      fleetStatus.textContent = session ? "Loading metrics…" : "";
+      if (!session) return;
+
+      const controller = new AbortController();
+      const { signal } = controller;
+      let pending = false;
+      async function poll() {
+        if (pending) return;
+        pending = true;
+        try {
+          const token = await window.Clerk.session?.getToken();
+          if (signal.aborted) return;
+          if (!token) throw new Error("Clerk sign-in required");
+          const response = await fetch("/api/fleet", {
+            cache: "no-store", signal, headers: { authorization: `Bearer ${token}` }
+          });
+          if (!response.ok) throw new Error("Fleet request failed");
+          const data = await response.json();
+          if (signal.aborted) return;
+          const nodes = Array.isArray(data) ? data : data?.nodes;
+          if (!Array.isArray(nodes)) throw new Error("Invalid Fleet response");
+          fleetNodes.innerHTML = nodes.map(fleetNodeCard).join("");
+          const status = nodes.length ? "" : "No nodes reporting metrics.";
+          if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
+        } catch {
+          if (signal.aborted) return;
+          fleetNodes.replaceChildren();
+          const status = "Fleet metrics are unavailable.";
+          if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
+        } finally {
+          pending = false;
+        }
+      }
+
+      const timer = setInterval(poll, 3000);
+      fleetPoller = { sessionId: session.id, stop() { clearInterval(timer); controller.abort(); } };
+      poll();
     }
 
     const computePanel = document.getElementById("compute-panel");
