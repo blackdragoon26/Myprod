@@ -69,6 +69,7 @@ SUMMARY_MAX_CHARS = 120
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 _BEARER = re.compile(r"(?i)\b(bearer)(\s+)([^\s,;\"']+)")
+_BASIC = re.compile(r"(?i)\b(authorization:[ \t]*basic)([ \t]+)([^\s,;\"']+)")
 _CRED_SUFFIX = r"(?:token|secret|password|passwd|pwd|api[_-]?key|(?:secret|access|private)[_-]key)"
 _CRED_IDENT = r"[A-Za-z0-9_.-]*" + _CRED_SUFFIX
 _CREDENTIAL = re.compile(
@@ -76,6 +77,13 @@ _CREDENTIAL = re.compile(
     r"(\"" + _CRED_IDENT + r"\"|'" + _CRED_IDENT + r"'|(?<![A-Za-z0-9_.-])(?<!://)" + _CRED_IDENT + r")"
     r"([ \t]*[:=][ \t]*)"
     r"(?:\"((?:\\.|[^\"\\])+|[^\"]+)\"|'((?:\\.|[^'\\])+|[^']+)'|([^\s,;\"'&]+))"
+)
+_FLAG_SUFFIX = r"(?:token|secret|password|passwd|api[_-]?key)"
+_CLI_FLAG = re.compile(
+    r"(?i)"
+    r"(?<![A-Za-z0-9_./=-])(-{1,2}(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?" + _FLAG_SUFFIX + r")"
+    r"(=|[ \t]+(?![:=]))"
+    r"(?:\"((?:\\.|[^\"\\])+|[^\"]+)\"|'((?:\\.|[^'\\])+|[^']+)'|([^\s\"'-][^\s\"']*))"
 )
 _COOKIE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])((?:set-)?cookie:[ \t]*)(\S[^\r\n]*)")
 _URL_CRED = re.compile(
@@ -386,6 +394,8 @@ def _redact(text, token):
     text = _COOKIE.sub(lambda m: m.group(1) + REDACTED, text)
     text = _URL_CRED.sub(lambda m: m.group(1) + REDACTED + m.group(3), text)
     text = _BEARER.sub(lambda m: m.group(1) + m.group(2) + REDACTED, text)
+    text = _BASIC.sub(lambda m: m.group(1) + m.group(2) + REDACTED, text)
+    text = _CLI_FLAG.sub(_redact_credential, text)
     text = _CREDENTIAL.sub(_redact_credential, text)
     for pattern in (_SK_LIVE, _SK_KEY, _GH_TOKEN, _AKIA, _JWT):
         text = pattern.sub(REDACTED, text)
