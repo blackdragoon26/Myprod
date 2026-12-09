@@ -2544,10 +2544,15 @@
         return;
       }
       const now = Number.isFinite(agentsData.now) ? agentsData.now : Date.now() / 1000;
+      const genTimes = agentsData.snapshots
+        .map((s) => Number(s?.generated_at))
+        .filter((v) => Number.isFinite(v) && v > 0);
       const merged = {
         kind: "agent-fleets",
-        generated_at: Math.max(...agentsData.snapshots.map((s) => Number(s?.generated_at) || 0)),
-        fleets: agentsData.snapshots.flatMap((s) => (Array.isArray(s?.fleets) ? s.fleets : []))
+        generated_at: genTimes.length ? Math.max(...genTimes) : now,
+        fleets: agentsData.snapshots.flatMap((s) =>
+          (Array.isArray(s?.fleets) ? s.fleets.map((f) => ({ ...f, host: s?.hostname })) : [])
+        )
       };
       graphEl.innerHTML = globalThis.AgentGraph.render(merged, nodesData, now);
     }
