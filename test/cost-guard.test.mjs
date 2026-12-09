@@ -1,0 +1,149 @@
+// Behavioral acceptance test for public/cost-guard.js (pure renderer, no DOM).
+// Run from the repo root: node --test test/cost-guard.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const src = readFileSync(new URL("../public/cost-guard.js", import.meta.url), "utf8");
+// 2026-12-09T12:00:00Z (day 9.5 of 31-day December = 204h elapsed since Dec 1 00:00Z)
+const NOW = Date.UTC(2026, 11, 9, 12, 0, 0) / 1000;
+const GB = 1024 ** 3;
+const TB = 1024 ** 4;
+
+function load() {
+  const ctx = vm.createContext({});
+  vm.runInContext(src, ctx);
+  assert.equal(typeof ctx.CostGuard?.render, "function", "globalThis.CostGuard.render missing");
+  return ctx.CostGuard;
+}
+
+const text = (s) => s.replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const clean = (s) => {
+  for (const bad of ["NaN", "undefined", "[object Object]", ">null<"]) {
+    assert.ok(!s.includes(bad), `output contains ${bad}: ${s}`);
+  }
+};
+
+function fixture() {
+  return {
+    now: NOW,
+    nodes: [
+      {
+        hostname: "openclaw-server",
+        arch: "aarch64",
+        cpu_count: 4,
+        mem_total: 24 * GB,
+        disk_total: 194 * GB,
+        last_seen: NOW - 3,
+        stale: false,
+        cost_guard: {
+          month: "2026-12",
+          tracked_since: NOW - 204 * 3600,
+          ocpu_count: 4,
+          ram_gb: 24,
+          disk_gb: 194,
+          uptime_hours_month: 204,
+          egress_bytes_month: 1.5 * TB,
+          egress_iface: "ens3",
+        },
+      },
+      {
+        hostname: "oracle-main",
+        arch: "aarch64",
+        cpu_count: 4,
+        mem_total: 24 * GB,
+        disk_total: 193 * GB,
+        last_seen: NOW - 4,
+        stale: false,
+        cost_guard: {
+          month: "2026-12",
+          tracked_since: NOW - 204 * 3600,
+          ocpu_count: 4,
+          ram_gb: 24,
+          disk_gb: 193,
+          uptime_hours_month: 204,
+          egress_bytes_month: 8.2 * TB,
+          egress_iface: "ens3",
+        },
+      },
+      {
+        hostname: "vivobook",
+        arch: "x86_64",
+        cpu_count: 8,
+        mem_total: 6 * GB,
+        disk_total: 473 * GB,
+        last_seen: NOW - 2,
+        stale: false,
+      },
+    ],
+  };
+}
+
+test("renders one card per Oracle account with 1,500 OCPU-h / 9,000 GB-h / 200 GB / 10 TB baseline", () => {
+  const html = load().render(fixture(), NOW);
+  assert.equal(typeof html, "string");
+  clean(html);
+  assert.ok(html.includes('data-account="blackdragoon"'), html);
+  assert.ok(html.includes('data-account="jassss"'), html);
+  assert.ok(!html.includes('data-account="vivobook"'), "non-Oracle host should not render as an Oracle account");
+  const t = text(html);
+  assert.ok(t.includes("1,500") || t.includes("1500"), t);
+  assert.ok(t.includes("9,000") || t.includes("9000"), t);
+  assert.ok(t.includes("200"), t);
+  assert.ok(t.includes("10 TB"), t);
+});
+
+test("calculates OCPU-hours, GB-hours, and projected free-pool exhaustion around day 15-16 for 4 OCPU / 24 GB", () => {
+  const html = load().render(fixture(), NOW);
+  const t = text(html);
+  // 204h * 4 OCPU = 816 OCPU-h; 204h * 24 GB = 4896 GB-h
+  assert.ok(t.includes("816"), `expected 816 OCPU-h in: ${t}`);
+  assert.ok(t.includes("4,896") || t.includes("4896"), `expected 4896 GB-h in: ${t}`);
+  // 1500 / 96 = 15.625 days -> day 15 or 16 / Dec 16
+  assert.ok(/day 1[56]|Dec 1[56]/i.test(t), `expected run-out around day 15-16 in: ${t}`);
+  assert.ok(/data-alert="[^"]*warn|data-alert="[^"]*crit/i.test(html), html);
+});
+
+test("flags high egress (>=75% of 10 TB), disk over 200 GB, non-zero bill, and free-limit change warnings", () => {
+  const snap = fixture();
+  snap.nodes[0].cost_guard.disk_gb = 210;
+  snap.nodes[0].cost_guard.month_spend = 4.25;
+  snap.nodes[0].cost_guard.free_limits_changed = true;
+  const html = load().render(snap, NOW);
+  const t = text(html);
+  // oracle-main has 8.2 TB egress -> amber/red warning
+  assert.ok(t.includes("8.2") && /egress/i.test(t), t);
+  // blackdragoon has 210 GB > 200 GB, $4.25 bill, free_limits_changed
+  assert.ok(t.includes("210"), t);
+  assert.ok(t.includes("4.25"), t);
+  assert.ok(/limit/i.test(t), t);
+  assert.ok(/data-severity="critical"/i.test(html), html);
+});
+
+test("escapes hostile strings and degrades cleanly on malformed input", () => {
+  const r = load().render;
+  const hostile = {
+    now: NOW,
+    nodes: [{
+      hostname: "openclaw-server",
+      cost_guard: {
+        month: "<script>alert(1)</script>",
+        ocpu_count: 4, ram_gb: 24, disk_gb: 100,
+        uptime_hours_month: 10, egress_bytes_month: 1000,
+        egress_iface: "<b>ens3</b>",
+      },
+    }],
+  };
+  const h = r(hostile, NOW);
+  assert.ok(!h.includes("<script>"), h);
+  assert.ok(!h.includes("<b>ens3</b>"), h);
+  clean(h);
+
+  for (const bad of [null, undefined, {}, { nodes: "nope" }, 42]) {
+    const out = r(bad, NOW);
+    assert.equal(typeof out, "string");
+    clean(out);
+  }
+});
