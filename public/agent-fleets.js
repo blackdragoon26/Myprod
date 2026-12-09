@@ -200,9 +200,21 @@
       clearIntervalFn(id);
     }
 
+    var onSnapshot = typeof options.onSnapshot === "function" ? options.onSnapshot : null;
+
+    function notifySnapshot(payload) {
+      if (!onSnapshot) return;
+      try {
+        onSnapshot(payload);
+      } catch (error) {
+        // Never break polling when a secondary panel listener throws.
+      }
+    }
+
     function showUnavailable() {
       list.innerHTML = "";
       setStatus("Agent fleets are unavailable.");
+      notifySnapshot(null);
     }
 
     async function poll() {
@@ -244,11 +256,13 @@
         if (data.snapshots.length === 0) {
           list.innerHTML = "";
           setStatus("No agent fleets reporting.");
+          notifySnapshot(data);
         } else {
           list.innerHTML = data.snapshots.map(function (snapshot) {
             return render(snapshot, data.now);
           }).join("");
           setStatus("");
+          notifySnapshot(data);
         }
       } catch (error) {
         if (stopped || signal.aborted) return;
@@ -277,6 +291,7 @@
         panel.hidden = true;
         list.innerHTML = "";
         setStatus("");
+        notifySnapshot(null);
       }
     };
   }

@@ -765,11 +765,19 @@
             <div id="fleet-nodes" class="pool-node-grid"></div>
           </section>
 
+          <section id="cost-guard-panel" class="span-12 card" aria-labelledby="cost-guard-title" hidden>
+            <div class="card-head">
+              <h2 id="cost-guard-title">Oracle cost guard</h2>
+            </div>
+            <div id="cost-guard-list"></div>
+          </section>
+
           <section id="agents-panel" class="span-12 card" aria-labelledby="agents-title" hidden>
             <div class="card-head">
               <h2 id="agents-title">Agent fleets</h2>
               <span id="agents-status" class="muted" role="status"></span>
             </div>
+            <div id="agent-graph"></div>
             <div id="agents-list"></div>
           </section>
 
@@ -2509,7 +2517,40 @@
     const fleetPanel = document.getElementById("fleet-panel");
     const fleetNodes = document.getElementById("fleet-nodes");
     const fleetStatus = document.getElementById("fleet-status");
+    const costGuardPanel = document.getElementById("cost-guard-panel");
+    const costGuardList = document.getElementById("cost-guard-list");
+    let latestFleetData = null;
+    let latestAgentsData = null;
     let fleetPoller;
+
+    function renderCostGuard(data) {
+      if (!costGuardPanel || !costGuardList) return;
+      if (!data || typeof globalThis.CostGuard?.render !== "function") {
+        costGuardPanel.hidden = true;
+        costGuardList.innerHTML = "";
+        return;
+      }
+      const now = Number.isFinite(data.now) ? data.now : Date.now() / 1000;
+      costGuardList.innerHTML = globalThis.CostGuard.render(data, now);
+      costGuardPanel.hidden = false;
+    }
+
+    function renderAgentGraph(agentsData, nodesData) {
+      const graphEl = typeof document !== "undefined" ? document.getElementById("agent-graph") : null;
+      if (!graphEl) return;
+      if (!agentsData || !Array.isArray(agentsData.snapshots) || !agentsData.snapshots.length
+          || typeof globalThis.AgentGraph?.render !== "function") {
+        graphEl.innerHTML = "";
+        return;
+      }
+      const now = Number.isFinite(agentsData.now) ? agentsData.now : Date.now() / 1000;
+      const merged = {
+        kind: "agent-fleets",
+        generated_at: Math.max(...agentsData.snapshots.map((s) => Number(s?.generated_at) || 0)),
+        fleets: agentsData.snapshots.flatMap((s) => (Array.isArray(s?.fleets) ? s.fleets : []))
+      };
+      graphEl.innerHTML = globalThis.AgentGraph.render(merged, nodesData, now);
+    }
 
     function fleetPercent(value) {
       return Number.isFinite(value) ? `${boundedPercent(value).toFixed(1)}%` : "Unavailable";
@@ -2577,6 +2618,8 @@
       fleetPoller = undefined;
       fleetPanel.hidden = !session;
       fleetNodes.replaceChildren();
+      latestFleetData = null;
+      renderCostGuard(null);
       fleetStatus.textContent = session ? "Loading metrics…" : "";
       if (!session) return;
 
@@ -2599,6 +2642,9 @@
           const nodes = Array.isArray(data) ? data : data?.nodes;
           if (!Array.isArray(nodes)) throw new Error("Invalid Fleet response");
           fleetNodes.innerHTML = nodes.map(fleetNodeCard).join("");
+          latestFleetData = Array.isArray(data) ? { nodes, now: Date.now() / 1000 } : data;
+          renderCostGuard(latestFleetData);
+          if (latestAgentsData) renderAgentGraph(latestAgentsData, latestFleetData);
           const status = nodes.length ? "" : "No nodes reporting metrics.";
           if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
         } catch {
@@ -2636,7 +2682,11 @@
         getToken: () => window.Clerk.session?.getToken(),
         fetch: (...a) => fetch(...a),
         setInterval: (...a) => setInterval(...a),
-        clearInterval: (...a) => clearInterval(...a)
+        clearInterval: (...a) => clearInterval(...a),
+        onSnapshot: (data) => {
+          latestAgentsData = data;
+          renderAgentGraph(latestAgentsData, latestFleetData);
+        }
       });
       if (controller) {
         agentsPoller = { sessionId: session.id, stop() { controller.stop(); } };
@@ -2920,5 +2970,7 @@
   </script>
   <script src="/credentials.js"></script>
   <script src="/agent-fleets.js"></script>
+  <script src="/cost-guard.js"></script>
+  <script src="/agent-graph.js"></script>
 </body>
 </html>
