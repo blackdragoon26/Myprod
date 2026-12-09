@@ -195,8 +195,34 @@
     return cal.year + "-" + (m < 10 ? "0" + m : String(m));
   }
 
+  var COST_GUARD_STYLE =
+    "<style data-cost-guard-style>" +
+    ".cost-guard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}" +
+    ".cost-card{display:flex;flex-direction:column;gap:14px;padding:16px 18px;border:1px solid var(--border,#e2e8f0);border-radius:12px;background:var(--surface,#fff)}" +
+    ".cost-card .card-head{display:flex;flex-direction:column;gap:8px}" +
+    ".cost-card .card-head h3{margin:0;font-size:16px;line-height:1.3}" +
+    ".cost-card .card-head p{margin:4px 0 0;font-size:12px}" +
+    ".cost-card .actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}" +
+    ".cost-card .pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.3;border:1px solid transparent;white-space:nowrap}" +
+    ".cost-card .pill.ok{background:#ecfdf5;color:#065f46;border-color:#a7f3d0}" +
+    ".cost-card .pill.warn{background:#fffbeb;color:#92400e;border-color:#fde68a}" +
+    ".cost-card .pill.bad{background:#fef2f2;color:#991b1b;border-color:#fecaca}" +
+    ".cost-card .cost-alert-banner{margin:0;padding:8px 10px;border-radius:8px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;font-size:12px}" +
+    ".cost-card .node-stat-list{display:flex;flex-direction:column;gap:12px}" +
+    ".cost-card .resource-line{display:flex;flex-direction:column;gap:5px}" +
+    ".cost-card .resource-copy{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px;line-height:1.4}" +
+    ".cost-card .resource-copy span{color:var(--muted,#475569)}" +
+    ".cost-card .resource-copy strong{font-weight:600;text-align:right}" +
+    ".cost-card .meter{width:100%;height:8px;border-radius:999px;background:var(--surface-2,#e2e8f0);overflow:hidden}" +
+    ".cost-card .meter>span{display:block;height:100%;border-radius:999px;background:#10b981;transition:width .25s ease}" +
+    ".cost-card .meter>span.warn{background:#f59e0b}" +
+    ".cost-card .meter>span.bad{background:#ef4444}" +
+    ".cost-card .cost-card-footer{margin-top:4px;padding-top:10px;border-top:1px solid var(--border,#e2e8f0);font-size:11px;line-height:1.4}" +
+    "</style>";
+
   function extractNodeMetrics(node, nowSec) {
-    var cg = isObject(node.cost_guard) ? node.cost_guard : {};
+    var hasCostGuard = isObject(node.cost_guard);
+    var cg = hasCostGuard ? node.cost_guard : {};
     var ocpu = nonNegative(cg.ocpu_count);
     if (ocpu === null) ocpu = nonNegative(node.cpu_count);
     if (ocpu === null) ocpu = 0;
@@ -215,9 +241,11 @@
 
     var uptimeHours = nonNegative(cg.uptime_hours_month);
     if (uptimeHours === null) uptimeHours = nonNegative(cg.uptime_hours);
+    var hasUptimeCounter = uptimeHours !== null;
     if (uptimeHours === null) uptimeHours = 0;
 
     var egressBytes = nonNegative(cg.egress_bytes_month);
+    var hasEgressCounter = egressBytes !== null;
     if (egressBytes === null) egressBytes = 0;
 
     var iface = typeof cg.egress_iface === "string" && cg.egress_iface.trim()
@@ -237,6 +265,9 @@
 
     return {
       hostname: typeof node.hostname === "string" ? node.hostname.trim() : "unknown",
+      hasCostGuard: hasCostGuard,
+      hasUptimeCounter: hasUptimeCounter,
+      hasEgressCounter: hasEgressCounter,
       ocpu: ocpu,
       ramGb: ramGb,
       diskGb: diskGb,
@@ -271,6 +302,8 @@
     });
 
     var hasNodes = metrics.length > 0;
+    var hasUptimeCounters = false;
+    var hasEgressCounters = false;
     var totalOcpu = 0;
     var totalRamGb = 0;
     var totalDiskGb = 0;
@@ -287,6 +320,8 @@
 
     for (var i = 0; i < metrics.length; i++) {
       var m = metrics[i];
+      if (m.hasUptimeCounter) hasUptimeCounters = true;
+      if (m.hasEgressCounter) hasEgressCounters = true;
       totalOcpu += m.ocpu;
       totalRamGb += m.ramGb;
       totalDiskGb += m.diskGb;
@@ -495,6 +530,19 @@
       ? "bad"
       : (totalDiskGb >= limits.disk_gb * 0.9 ? "warn" : "");
 
+    var ocpuValueText = hasNodes && !hasUptimeCounters
+      ? "Awaiting host counter / " + formatNumber(limits.ocpu_hours_month) + " OCPU-h"
+      : formatNumber(totalOcpuHours) + " / " + formatNumber(limits.ocpu_hours_month) +
+        " OCPU-h (" + formatPercent(ocpuPct) + ")";
+    var gbValueText = hasNodes && !hasUptimeCounters
+      ? "Awaiting host counter / " + formatNumber(limits.gb_hours_month) + " GB-h"
+      : formatNumber(totalGbHours) + " / " + formatNumber(limits.gb_hours_month) +
+        " GB-h (" + formatPercent(gbPct) + ")";
+    var egressValueText = hasNodes && !hasEgressCounters
+      ? "Awaiting host counter / " + formatNumber(limits.egress_tb_month) + " TB"
+      : formatEgress(totalEgressBytes) + " / " + formatNumber(limits.egress_tb_month) +
+        " TB (" + formatPercent(egressPct) + ")";
+
     var html = '<section class="cost-card card" data-account="' + escapeHTML(account.name) +
       '" data-region="' + escapeHTML(account.region) +
       '" data-severity="' + escapeHTML(overallSeverity) + '">' +
@@ -512,9 +560,7 @@
       '<div class="resource-line" data-metric="ocpu-hours">' +
       '<div class="resource-copy">' +
       "<span>OCPU-hours</span>" +
-      '<strong class="mono">' + escapeHTML(formatNumber(totalOcpuHours)) + " / " +
-      escapeHTML(formatNumber(limits.ocpu_hours_month)) + " OCPU-h (" +
-      escapeHTML(formatPercent(ocpuPct)) + ")</strong>" +
+      '<strong class="mono">' + escapeHTML(ocpuValueText) + "</strong>" +
       "</div>" +
       '<div class="meter"><span class="' + meterClass(ocpuPct, 75, 90) +
       '" style="width:' + clampPercent(ocpuPct).toFixed(1) + '%"></span></div>' +
@@ -522,9 +568,7 @@
       '<div class="resource-line" data-metric="gb-hours">' +
       '<div class="resource-copy">' +
       "<span>Memory GB-hours</span>" +
-      '<strong class="mono">' + escapeHTML(formatNumber(totalGbHours)) + " / " +
-      escapeHTML(formatNumber(limits.gb_hours_month)) + " GB-h (" +
-      escapeHTML(formatPercent(gbPct)) + ")</strong>" +
+      '<strong class="mono">' + escapeHTML(gbValueText) + "</strong>" +
       "</div>" +
       '<div class="meter"><span class="' + meterClass(gbPct, 75, 90) +
       '" style="width:' + clampPercent(gbPct).toFixed(1) + '%"></span></div>' +
@@ -547,9 +591,7 @@
       '<div class="resource-line" data-metric="egress">' +
       '<div class="resource-copy">' +
       '<span>Monthly Egress <span class="mono">(' + escapeHTML(nicLabel) + ")</span></span>" +
-      '<strong class="mono">' + escapeHTML(formatEgress(totalEgressBytes)) + " / " +
-      escapeHTML(formatNumber(limits.egress_tb_month)) + " TB (" +
-      escapeHTML(formatPercent(egressPct)) + ")</strong>" +
+      '<strong class="mono">' + escapeHTML(egressValueText) + "</strong>" +
       "</div>" +
       '<div class="meter"><span class="' + meterClass(egressPct, 75, 90) +
       '" style="width:' + clampPercent(egressPct).toFixed(1) + '%"></span></div>' +
@@ -596,7 +638,7 @@
         return renderAccountCard(account, matched, current, limits);
       });
 
-      return '<div class="cost-guard-grid">' + cards.join("") + "</div>";
+      return COST_GUARD_STYLE + '<div class="cost-guard-grid">' + cards.join("") + "</div>";
     } catch (error) {
       return emptyBlock();
     }

@@ -122,6 +122,32 @@ test("flags high egress (>=75% of 10 TB), disk over 200 GB, non-zero bill, and f
   assert.ok(/data-severity="critical"/i.test(html), html);
 });
 
+test("renders spaced layout CSS, bars, and uses each VM's own counters independently", () => {
+  const snap = fixture();
+  snap.nodes[0].cost_guard.uptime_hours_month = 120;
+  snap.nodes[0].cost_guard.egress_bytes_month = 0.5 * TB;
+  snap.nodes[1].cost_guard.uptime_hours_month = 210;
+  snap.nodes[1].cost_guard.egress_bytes_month = 3.2 * TB;
+  const html = load().render(snap, NOW);
+  assert.ok(html.includes("<style data-cost-guard-style>"), "expected self-contained row/bar layout CSS");
+  assert.ok(html.includes("gap:6px") && html.includes(".meter>span"), html);
+  const bdIdx = html.indexOf('data-account="blackdragoon"');
+  const jsIdx = html.indexOf('data-account="jassss"');
+  const bdCard = text(html.slice(bdIdx, jsIdx));
+  const jsCard = text(html.slice(jsIdx));
+  // blackdragoon: 120*4 = 480 OCPU-h; jassss: 210*4 = 840 OCPU-h (independent per VM!)
+  assert.ok(bdCard.includes("480") && !bdCard.includes("840"), bdCard);
+  assert.ok(jsCard.includes("840") && !jsCard.includes("480"), jsCard);
+
+  // Node without cost_guard counters shows awaiting message rather than fabricating numbers
+  const noCg = {
+    now: NOW,
+    nodes: [{ hostname: "openclaw-server", cpu_count: 4, mem_total: 24 * GB, disk_total: 194 * GB, last_seen: NOW - 2 }],
+  };
+  const noCgText = text(load().render(noCg, NOW));
+  assert.ok(noCgText.includes("Awaiting host counter"), noCgText);
+});
+
 test("escapes hostile strings and degrades cleanly on malformed input", () => {
   const r = load().render;
   const hostile = {
