@@ -19,6 +19,8 @@
   // What the queue calls the jobs that run on fleet machines.
   var QUEUE_KINDS = { worker: ["worker", "work"], critic: ["review", "critic"] };
 
+  var NOT_READY = "not ready on any machine";
+
   function isObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
   }
@@ -71,7 +73,27 @@
       (ai.effort ? " · " + escapeHTML(ai.effort) + " effort" : "") + "</span></span></span>";
   }
 
-  function swaps(catalog, job, current) {
+  // The chat runs on one machine; the other jobs run wherever the queue has a
+  // machine. True or false when the fleet says so, null when it does not.
+  function isReady(job, provider, ai, fleets) {
+    if (isObject(ai.chat) && name(ai.chat.role) === job) {
+      return Array.isArray(ai.chat.providers) ? ai.chat.providers.indexOf(provider) >= 0 : null;
+    }
+    if (!has(QUEUE_KINDS, job)) return null;
+    var valid = list(fleets).filter(isObject);
+    var known = valid.some(function (fleet) { return list(fleet.runners).some(isObject); });
+    if (!known) return null;
+    var benched = valid.some(function (fleet) {
+      return list(fleet.benches).some(function (bench) {
+        return isObject(bench) && name(bench.provider) === provider;
+      });
+    });
+    return !benched && runnersOf(valid).some(function (runner) {
+      return runner.paused !== true && list(runner.providers).indexOf(provider) >= 0;
+    });
+  }
+
+  function swaps(job, current, ai, catalog, fleets) {
     var rows = Object.keys(catalog).map(function (provider) {
       var models = isObject(catalog[provider]) && isObject(catalog[provider].models) ? catalog[provider].models : {};
       var names = Object.keys(models).filter(function (model) {
@@ -79,9 +101,13 @@
           !(provider === current.provider && model === current.model);
       });
       if (!names.length) return "";
-      return '<li data-swap="' + escapeHTML(provider) + '">' + icon(provider) + "<span><strong>" +
-        escapeHTML(label(catalog, provider)) + '</strong><span class="muted">' +
-        names.map(escapeHTML).join(", ") + "</span></span></li>";
+      var off = isReady(job, provider, ai, fleets) === false;
+      return '<li data-swap="' + escapeHTML(provider) + '" data-ready="' + !off + '"><details>' +
+        '<summary data-swap-key="' + escapeHTML(job + "/" + provider) + '">' + icon(provider) +
+        "<span>" + escapeHTML(label(catalog, provider)) +
+        (off ? '<span class="muted">' + NOT_READY + "</span>" : "") + "</span></summary><ul>" +
+        names.map(function (model) { return "<li>" + escapeHTML(model) + "</li>"; }).join("") +
+        "</ul></details></li>";
     }).join("");
     return "<h4>Can be swapped to</h4>" +
       (rows ? '<ul class="agent-swaps">' + rows + "</ul>" : '<p class="muted">Nothing else in the catalog.</p>');
@@ -113,20 +139,6 @@
     });
   }
 
-  // Only jobs that run on fleet machines can be checked against them.
-  function missing(job, current, fleets, runners) {
-    if (!has(QUEUE_KINDS, job) || !runners.length) return "";
-    var benched = list(fleets).some(function (fleet) {
-      return isObject(fleet) && list(fleet.benches).some(function (bench) {
-        return isObject(bench) && name(bench.provider) === current.provider;
-      });
-    });
-    var ready = !benched && runners.some(function (runner) {
-      return runner.paused !== true && list(runner.providers).indexOf(current.provider) >= 0;
-    });
-    return ready ? "" : '<span class="pill warn">No machine has it ready</span>';
-  }
-
   function render(ai, fleets) {
     var block = isObject(ai) ? ai : {};
     var defaults = isObject(block.defaults) ? block.defaults : {};
@@ -141,8 +153,9 @@
         "<header><h3>" + escapeHTML(job) + "</h3>" +
         (has(JOB_NOTES, job) ? '<span class="muted">' + JOB_NOTES[job] + "</span>" : "") +
         (busy ? '<span class="pill ok">working now</span>' : "") + "</header>" +
-        describe(catalog, current) + missing(job, current, fleets, runners) +
-        overrides(catalog, projects, job, current) + swaps(catalog, job, current) + "</li>";
+        describe(catalog, current) +
+        (isReady(job, current.provider, block, fleets) === false ? '<span class="pill warn">' + NOT_READY + "</span>" : "") +
+        overrides(catalog, projects, job, current) + swaps(job, current, block, catalog, fleets) + "</li>";
     }).join("");
     if (!cards) return '<p class="muted agent-jobs-empty">The fleet is not sending its AI settings yet.</p>';
     return '<ol class="agent-jobs">' + cards + "</ol>";

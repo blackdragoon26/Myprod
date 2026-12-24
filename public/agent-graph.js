@@ -442,6 +442,24 @@
     return order;
   }
 
+  // People read names, not ids. Older tasks have none, so say whose task it is.
+  function taskName(task) {
+    var short = typeof task.short_name === "string" ? task.short_name.trim() : "";
+    if (short) return short;
+    var project = typeof task.project === "string" ? task.project.trim() : "";
+    return project ? project + " task" : "";
+  }
+
+  function taskNames(fleets) {
+    var names = Object.create(null);
+    fleets.forEach(function (fleet) {
+      (Array.isArray(fleet.tasks) ? fleet.tasks : []).forEach(function (task) {
+        if (isObject(task) && typeof task.id === "string") names[task.id.trim()] = taskName(task);
+      });
+    });
+    return names;
+  }
+
   function agentKey(runner, provider) {
     return runner + ":" + provider;
   }
@@ -903,7 +921,7 @@
     return html;
   }
 
-  function renderMachines(machineRects, agentPos, ai, benched) {
+  function renderMachines(machineRects, agentPos, ai, benched, names) {
     var html = '<g class="agent-graph-machines">';
 
     for (var i = 0; i < machineRects.length; i++) {
@@ -974,7 +992,7 @@
 
           var isActive = ag.role !== "idle";
           var badge = agentBadge(machine, ag, benched);
-          var detail = ag.model || ag.task_id;
+          var detail = ag.model || (ag.task_id && (names[ag.task_id] || ag.task_id));
           var accent = brandAccent(ag.brand);
           var agFill = isActive ? "var(--surface-2, #f8f8f8)" : "var(--surface, #ffffff)";
           var agStroke = isActive ? accent : "var(--border, #e0e0e0)";
@@ -1026,7 +1044,7 @@
     return html;
   }
 
-  function renderEdges(routedEdges) {
+  function renderEdges(routedEdges, names, qPos) {
     var html = '<g class="agent-graph-edges">';
 
     for (var i = 0; i < routedEdges.length; i++) {
@@ -1060,8 +1078,11 @@
         strokeWidth = "2";
       }
 
-      var labelText = clip(edge.taskId, 20) + (edge.crossModel ? " \u21c4" : "");
-      var pillW = Math.max(44, Math.min(168, labelText.length * 6.8 + 14));
+      // Above or below the queue there is room for a long name; beside it there is not.
+      var fullName = names[edge.taskId] || edge.taskId;
+      var clear = item.labelY < qPos.y - 10 || item.labelY > qPos.y + qPos.h + 10;
+      var labelText = clip(fullName, clear ? 44 : 20) + (edge.crossModel ? " \u21c4" : "");
+      var pillW = Math.max(44, Math.min(clear ? 300 : 168, labelText.length * 6.2 + 16));
       var pillH = 18;
       var pillX = item.labelX - pillW / 2;
       var pillY = item.labelY - pillH / 2;
@@ -1078,9 +1099,9 @@
         '" rx="9" fill="var(--surface, #ffffff)" stroke="' + stroke +
         '" stroke-width="1" opacity="' + (edge.active ? "0.98" : "0.9") + '"></rect>' +
         '<text x="' + num(item.labelX) + '" y="' + num(item.labelY + 3.5) +
-        '" text-anchor="middle" font-family="' + escapeHTML(FONT_MONO) +
-        '" font-size="10" font-weight="600" fill="' + stroke + '">' +
-        escapeHTML(labelText) + "</text></g>";
+        '" text-anchor="middle" font-family="' + escapeHTML(FONT_SANS) +
+        '" font-size="10.5" font-weight="600" fill="' + stroke + '">' +
+        escapeHTML(labelText) + "</text><title>" + escapeHTML(fullName + " (" + edge.taskId + ")") + "</title></g>";
     }
 
     html += "</g>";
@@ -1105,6 +1126,7 @@
       var nodeMap = indexNodes(nodesSnapshot);
       var counts = aggregateCounts(validFleets);
       var machines = collectMachines(validFleets, nodeMap, agentsSnapshot.ai);
+      var names = taskNames(validFleets);
       var layout = computeLayout(machines);
       var edges = collectEdges(validFleets, layout.agentPos);
       var routedEdges = routeEdges(edges, layout.agentPos, layout.qPos);
@@ -1130,8 +1152,8 @@
         '" role="img" aria-label="Agent topology graph" style="width:100%;height:auto;display:block;max-width:100%;">' +
         renderDefs() +
         renderQueueNode(layout.qPos, counts) +
-        renderMachines(layout.machineRects, layout.agentPos, agentsSnapshot.ai, benchedProviders(validFleets)) +
-        renderEdges(routedEdges) +
+        renderMachines(layout.machineRects, layout.agentPos, agentsSnapshot.ai, benchedProviders(validFleets), names) +
+        renderEdges(routedEdges, names, layout.qPos) +
         "</svg>";
 
       return '<div class="agent-graph">' + staleNote + svg + "</div>";

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
+const pageHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const src = readFileSync(new URL("../public/cost-guard.js", import.meta.url), "utf8");
 // 2026-12-09T12:00:00Z (day 9.5 of 31-day December = 204h elapsed since Dec 1 00:00Z)
 const NOW = Date.UTC(2026, 11, 9, 12, 0, 0) / 1000;
@@ -211,4 +212,16 @@ test("escapes hostile strings and degrades cleanly on malformed input", () => {
     assert.equal(typeof out, "string");
     clean(out);
   }
+});
+
+test("a disk within the free size is a plain fact, and labels use the page's colours", () => {
+  const snap = (disk_gb) => ({ nodes: [{ hostname: "oracle-main", last_seen: NOW - 2, cost_guard: { ocpu_count: 1, ram_gb: 1, disk_gb, uptime_hours_month: 1 } }] });
+  const card = (disk) => load().render(snap(disk), NOW).match(/data-account="jassss"[\s\S]*?<\/section>/)[0];
+  for (const disk of [193.6, 200]) {
+    assert.match(card(disk), /data-severity="ok"/);
+    assert.match(card(disk).match(/data-metric="disk"[\s\S]*?class="meter"><span class="([^"]*)"/)[1], /^$/);
+  }
+  assert.match(card(201), /data-alert="disk-critical"/);
+  const css = load().render(snap(1), NOW).match(/<style[\s\S]*?<\/style>/)[0];
+  for (const name of [...css.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1])) assert.ok(pageHTML.includes(`${name}:`), `${name} is not defined by the page`);
 });

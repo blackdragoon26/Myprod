@@ -119,7 +119,7 @@ const between = (from, to) => {
 function page({ connected = true, checked = true } = {}) {
   const el = (extra = {}) => ({ hidden: true, innerHTML: "", textContent: "", dataset: {}, addEventListener() {}, contains: () => false, focus() {}, ...extra });
   const listeners = {};
-  const byId = { "agent-graph": el(), "pool-view-toggle": el() };
+  const byId = { "agent-graph": el(), "agent-jobs": el({ querySelectorAll: () => [] }), "pool-view-toggle": el() };
   const ctx = vm.createContext({ AbortController, performance: { now: () => 100 }, replies: [], graph: [], costs: [],
     document: { activeElement: null, getElementById: (id) => byId[id] ??= el() },
     resourceGrid: el({ slots: [], querySelectorAll(q) { return q === "[data-host-slot]" ? this.slots : []; }, addEventListener: (type, fn) => { listeners[type] = fn; } }),

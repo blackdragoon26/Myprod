@@ -657,9 +657,15 @@
     .agent-job .pill { justify-self: start; }
     .agent-job .muted { font-size: 12px; }
     .agent-job svg { flex: none; margin-top: 2px; }
-    .agent-ai, .agent-swaps li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-    .agent-ai > span, .agent-swaps li > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
-    .agent-swaps strong { font-size: 12px; font-weight: 500; }
+    .agent-ai, .agent-swaps summary { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+    .agent-ai > span, .agent-swaps summary > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+    .agent-swaps summary { width: fit-content; cursor: pointer; font-size: 13px; list-style: none; }
+    .agent-swaps summary::-webkit-details-marker { display: none; }
+    .agent-swaps summary::after { content: "▸"; color: var(--text-muted); }
+    .agent-swaps details[open] > summary::after { content: "▾"; }
+    .agent-swaps details > ul { gap: 4px; margin: 6px 0 4px 24px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+    .agent-swaps [data-ready="false"] summary { color: var(--text-muted); }
+    .agent-swaps [data-ready="false"] svg { filter: grayscale(1); opacity: .5; }
     .agent-overrides li { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; }
     @media (max-width: 760px) {
       .agent-jobs { grid-template-columns: minmax(0, 1fr); }
@@ -2728,6 +2734,21 @@
       };
     }
 
+    // Polls redraw the jobs, so keep the model lists someone opened, and their focus.
+    let agentJobsHTML = "";
+    function drawAgentJobs(jobsEl, html) {
+      if (html === agentJobsHTML && jobsEl.innerHTML) return;
+      agentJobsHTML = html;
+      const keys = () => [...jobsEl.querySelectorAll("[data-swap-key]")];
+      const open = new Set(keys().filter((key) => key.parentElement.open).map((key) => key.dataset.swapKey));
+      const focused = jobsEl.contains(document.activeElement) ? document.activeElement.dataset.swapKey : undefined;
+      jobsEl.innerHTML = html;
+      for (const key of keys()) {
+        key.parentElement.open = open.has(key.dataset.swapKey);
+        if (focused && key.dataset.swapKey === focused) key.focus({ preventScroll: true });
+      }
+    }
+
     // The fleet's own AI settings, from the snapshot that carries them (a live one first).
     function fleetAI(snapshots) {
       const sent = snapshots.filter((s) => s?.ai && typeof s.ai === "object");
@@ -2759,7 +2780,7 @@
         )
       };
       graphEl.innerHTML = globalThis.AgentGraph.render(merged, nodesData, now);
-      if (jobsEl) jobsEl.innerHTML = globalThis.AgentJobs?.render(merged.ai, merged.fleets) ?? "";
+      if (jobsEl) drawAgentJobs(jobsEl, globalThis.AgentJobs?.render(merged.ai, merged.fleets) ?? "");
     }
 
     function fleetPercent(value) {

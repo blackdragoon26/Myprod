@@ -204,14 +204,14 @@
     ".cost-card .card-head p{margin:4px 0 0;font-size:12px}" +
     ".cost-card .actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}" +
     ".cost-card .pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.3;border:1px solid transparent;white-space:nowrap}" +
-    ".cost-card .pill.ok{background:#ecfdf5;color:#065f46;border-color:#a7f3d0}" +
-    ".cost-card .pill.warn{background:#fffbeb;color:#92400e;border-color:#fde68a}" +
-    ".cost-card .pill.bad{background:#fef2f2;color:#991b1b;border-color:#fecaca}" +
+    ".cost-card .pill.ok{background:var(--ok-bg,#ecfdf5);color:var(--ok,#065f46);border-color:var(--ok-border,#a7f3d0)}" +
+    ".cost-card .pill.warn{background:var(--warn-bg,#fffbeb);color:var(--warn,#92400e);border-color:var(--warn-border,#fde68a)}" +
+    ".cost-card .pill.bad{background:var(--bad-bg,#fef2f2);color:var(--bad,#991b1b);border-color:var(--bad-border,#fecaca)}" +
     ".cost-card .cost-alert-banner{margin:0;padding:8px 10px;border-radius:8px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;font-size:12px}" +
     ".cost-card .node-stat-list{display:flex;flex-direction:column;gap:12px}" +
     ".cost-card .resource-line{display:flex;flex-direction:column;gap:5px}" +
     ".cost-card .resource-copy{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px;line-height:1.4}" +
-    ".cost-card .resource-copy span{color:var(--muted,#475569)}" +
+    ".cost-card .resource-copy span{color:var(--text-muted,#475569)}" +
     ".cost-card .resource-copy strong{font-weight:600;text-align:right}" +
     ".cost-card .meter{width:100%;height:8px;border-radius:999px;background:var(--surface-2,#e2e8f0);overflow:hidden}" +
     ".cost-card .meter>span{display:block;height:100%;border-radius:999px;background:#10b981;transition:width .25s ease}" +
@@ -468,19 +468,14 @@
       });
     }
 
+    // This is the size of the disk, not how full it is, so only a disk bigger
+    // than the free allowance is worth an alert.
     if (totalDiskGb > limits.disk_gb) {
       alerts.push({
         id: "disk-critical",
         severity: "critical",
         label: "Disk " + formatNumber(totalDiskGb) + " GB > " +
           formatNumber(limits.disk_gb) + " GB limit"
-      });
-    } else if (totalDiskGb >= limits.disk_gb * 0.9) {
-      alerts.push({
-        id: "disk-warning",
-        severity: "warning",
-        label: "Disk " + formatNumber(totalDiskGb) + " / " +
-          formatNumber(limits.disk_gb) + " GB"
       });
     }
 
@@ -539,9 +534,7 @@
       return willExceed || pct >= 100 ? meterClass(pct, 75, 90) : "";
     }
 
-    var diskMeterTone = totalDiskGb > limits.disk_gb
-      ? "bad"
-      : (totalDiskGb >= limits.disk_gb * 0.9 ? "warn" : "");
+    var diskMeterTone = totalDiskGb > limits.disk_gb ? "bad" : "";
 
     var ocpuValueText = hasNodes && !hasUptimeCounters
       ? "Awaiting host counter / " + formatNumber(limits.ocpu_hours_month) + " OCPU-h"
@@ -593,7 +586,7 @@
       "</div></div>" +
       '<div class="resource-line" data-metric="disk">' +
       '<div class="resource-copy">' +
-      "<span>Boot / Disk</span>" +
+      "<span>Disk size</span>" +
       '<strong class="mono">' + escapeHTML(formatNumber(totalDiskGb)) + " / " +
       escapeHTML(formatNumber(limits.disk_gb)) + " GB (" +
       escapeHTML(formatPercent(diskPct)) + ")</strong>" +
