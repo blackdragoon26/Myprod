@@ -503,7 +503,16 @@
     .machine-details { padding-top: 11px; border-top: 1px solid var(--border); }
     .machine-details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
     .machine-details h4 { margin-top: 8px; font-size: 12px; }
-    .fleet-cores { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+    .fleet-cores { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; padding: 0; list-style: none; }
+    .core-ring { --tone: var(--ok); position: relative; display: grid; justify-items: center; gap: 3px; }
+    .core-ring.warn { --tone: var(--warn); }
+    .core-ring.bad { --tone: var(--bad); }
+    .core-dial {
+      display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+      background: radial-gradient(closest-side, var(--surface-2) 74%, transparent 76%), conic-gradient(var(--tone) var(--core), var(--border) 0);
+      font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+    }
+    .core-name { color: var(--text-muted); font-size: 10px; }
     .pool-reveal { animation: pool-reveal .22s ease-out both; }
     @keyframes pool-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     .backend-reservations { display: grid; gap: 7px; padding-top: 13px; border-top: 1px solid var(--border); }
@@ -1643,7 +1652,7 @@
           ...node,
           host: vivobook ? "vivobook" : canonicalHost(node.name),
           label: vivobook ? "vivobook" : canonicalHost(node.name),
-          description: [vivobook ? "AMD64 guest" : control ? "Control plane" : "Worker", vivobook ? node.name : node.worker?.architecture].filter(Boolean).join(" · "),
+          description: vivobook ? "Laptop, runs a compute VM" : [control ? "Control plane" : "Worker", node.worker?.architecture].filter(Boolean).join(" · "),
           sprite: vivobook ? "vivobook" : control ? "control" : "worker",
           status: node.planned ? "Planned" : node.worker?.status || node.resource?.status || "Unknown"
         };
@@ -1719,6 +1728,10 @@
     function liveResource(node) {
       const host = node.sprite === "vivobook" ? null : hostMetrics(node);
       if (!host || host.stale === true || !(host.mem_total > 0)) return node.resource;
+      return hostResource(host);
+    }
+
+    function hostResource(host) {
       return {
         status: "ready", cpuUsedPercent: host.cpu_total,
         memoryUsedBytes: host.mem_used, memoryTotalBytes: host.mem_total,
@@ -1737,13 +1750,17 @@
       return ` ${pill(node.sprite === "vivobook" ? "Laptop stale" : "Stale", "warn")}`;
     }
 
-    function machineMetrics(node) {
-      const summary = resourceSummary([liveResource(node)]);
-      if (summary.available) return `<div class="node-stat-list">
+    function usageBars(summary) {
+      return `<div class="node-stat-list">
         ${metric("CPU", `${summary.cpuPercent.toFixed(1)}% used`, `${(100 - summary.cpuPercent).toFixed(1)}%`, summary.cpuPercent)}
         ${metric("Memory", `${formatBytes(summary.memoryUsedBytes)} used`, formatBytes(Math.max(0, summary.memoryTotalBytes - summary.memoryUsedBytes)), summary.memoryPercent)}
         ${metric("Root disk", `${formatBytes(summary.diskUsedBytes)} used`, formatBytes(Math.max(0, summary.diskTotalBytes - summary.diskUsedBytes)), summary.diskPercent)}
       </div>`;
+    }
+
+    function machineMetrics(node) {
+      const summary = resourceSummary([liveResource(node)]);
+      if (summary.available) return usageBars(summary);
       if (node.sprite === "vivobook") return `<p class="muted">${node.planned ? "Guest enrollment pending." : "No guest telemetry available."}</p>`;
       const host = hostMetrics(node);
       return host ? hostUsage(host) : missingHost("No host telemetry available.");
@@ -1751,7 +1768,8 @@
 
     function laptopMetrics(node) {
       const host = hostMetrics(node);
-      return host ? hostUsage(host) : missingHost("Laptop is not reporting.");
+      if (!host) return missingHost("Laptop is not reporting.");
+      return host.mem_total > 0 ? usageBars(resourceSummary([hostResource(host)])) : hostUsage(host);
     }
 
     function hostDetails(node) {
@@ -1838,8 +1856,8 @@
           <div><h3>${escapeHTML(node.label)}</h3><p>${escapeHTML(node.description)}</p>
             ${pill(node.status, nodeTone(node.status))}${heldState ? ` ${statePill(heldState)}` : ""}${hostSlot("badge", node, "span")}</div>
         </div>
-        ${guest ? `<div class="backend-reservations"><h4>Compute VM</h4>${hostSlot("metrics", node)}</div>
-        <div class="backend-reservations"><h4>Laptop</h4>${hostSlot("laptop", node)}</div>` : hostSlot("metrics", node)}
+        ${guest ? `<div class="backend-reservations"><h4>Whole laptop</h4>${hostSlot("laptop", node)}</div>
+        <div class="backend-reservations"><h4>Compute VM (${machine})</h4>${hostSlot("metrics", node)}</div>` : hostSlot("metrics", node)}
         <div class="backend-reservations"><h4>Managed backends</h4>${backendReservations(node.name)}</div>
         ${node.worker ? `<div class="backend-reservations"><h4>Workspace reservations · ${reservations.length}/${escapeHTML(node.worker.slots)}</h4>
           ${reservations.map((ws) => {
@@ -1848,7 +1866,7 @@
           }).join("") || '<p class="backend-empty">No workspaces reserved.</p>'}
         </div>` : ""}
         <details class="machine-details"${openMachineDetails.has(node.name) ? " open" : ""}>
-          <summary data-machine="${machine}" aria-label="Details for ${escapeHTML(node.label)}">Details</summary>
+          <summary data-machine="${machine}" aria-label="Details for ${escapeHTML(node.label)}">${guest ? "Laptop details" : "Details"}</summary>
           ${hostSlot("details", node)}
           ${networkRows(node)}
         </details>
@@ -2760,18 +2778,31 @@
       </dl>`;
     }
 
+    function coreRing(percent, index) {
+      const known = Number.isFinite(percent);
+      const used = known ? boundedPercent(percent) : 0;
+      const tone = used >= 90 ? " bad" : used >= 75 ? " warn" : "";
+      return `<li class="core-ring${tone}" style="--core:${used}%">
+        <span class="sr-only">Core ${index + 1} · ${fleetPercent(percent)}</span>
+        <span class="core-dial" aria-hidden="true">${known ? Math.round(used) : "?"}</span>
+        <span class="core-name" aria-hidden="true">${index + 1}</span>
+      </li>`;
+    }
+
     function hostFacts(data) {
       const cores = data.cpu_cores ?? data.cpu_per_core ?? data.cpu?.per_core;
       const gpu = data.gpu ?? data.gpu_percent;
       const gpus = Array.isArray(gpu) ? gpu : [gpu];
       return `<dl class="status-list">
         ${data.os ? statusRow("OS", data.os) : ""}
+        ${data.cpu_count > 0 ? statusRow("Processor", [`${data.cpu_count} cores`, data.arch].filter(Boolean).join(" · ")) : ""}
+        ${data.mem_total > 0 ? statusRow("Total RAM", formatBytes(data.mem_total)) : ""}
         ${gpus.filter((device) => device != null).map((device) => statusRow(device.name ? `GPU · ${device.name}` : "GPU", fleetPercent(device.percent ?? device.utilization ?? device))).join("")}
         ${statusRow("Uptime", fleetUptime(data.uptime ?? data.uptime_seconds ?? data.uptimeSeconds))}
       </dl>
       <div><h4>CPU by core</h4>
         ${Array.isArray(cores) && cores.length
-          ? `<ul class="fleet-cores">${cores.map((percent, index) => `<li>${pill(`Core ${index + 1} · ${fleetPercent(percent)}`, "plain")}</li>`).join("")}</ul>`
+          ? `<ul class="fleet-cores">${cores.map(coreRing).join("")}</ul>`
           : `<p class="muted">Unavailable</p>`}
       </div>`;
     }

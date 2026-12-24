@@ -126,7 +126,7 @@ and root-disk percentages. Select the circle to split it into one circle per
 Oracle node. The expanded view lists the managed backends placed on each node
 with their configured Nomad CPU and memory reservations. **Details** on a card
 holds uptime, cores, GPU, IP addresses and pool state. The vivobook card shows
-its compute VM and the laptop separately.
+the whole laptop first, then the compute VM that runs on a slice of it.
 
 Machines that run the fleet reporter replace the Nomad numbers with their own
 live ones every few seconds; a machine that stops reporting is marked **Stale**.
