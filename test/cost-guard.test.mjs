@@ -116,6 +116,35 @@ test("warns when a larger shape runs out of free hours before month end", () => 
   assert.ok(html.includes('data-alert="runout-warning"'), html);
 });
 
+test("a VM that runs all month stays free without compute alerts, right up to month end", () => {
+  const r = load().render;
+  for (const hours of [570, 680, 743]) {
+    const snap = fixture();
+    snap.nodes[0].cost_guard.uptime_hours_month = hours;
+    const html = r(snap, Date.UTC(2026, 11, 1) / 1000 + hours * 3600);
+    const card = html.slice(html.indexOf('data-account="blackdragoon"'), html.indexOf('data-account="jassss"'));
+    assert.ok(!/data-alert="compute/.test(card), `${hours}h: ${text(card)}`);
+    const compute = card.slice(card.indexOf('data-metric="ocpu-hours"'), card.indexOf('data-metric="projection"'));
+    assert.ok(!/class="(warn|bad)"/.test(compute), `${hours}h meter: ${compute}`);
+  }
+});
+
+test("compute alerts still fire when the month will not fit", () => {
+  const r = load().render;
+  // Bigger shape: 8 OCPU for 350h = 2,800 of 3,000.
+  const big = fixture();
+  Object.assign(big.nodes[0].cost_guard, { ocpu_count: 8, ram_gb: 48, uptime_hours_month: 350 });
+  assert.match(r(big, NOW), /data-alert="compute-critical"/);
+  // Small shape now, but most of the pool was already used by a bigger one: 2,400 used + 2 x 540h left.
+  const resized = fixture();
+  Object.assign(resized.nodes[0].cost_guard, { ocpu_count: 2, ram_gb: 12, uptime_hours_month: 1200 });
+  assert.match(r(resized, NOW), /data-alert="compute-warning"/);
+  // Already over the limit.
+  const over = fixture();
+  over.nodes[0].cost_guard.uptime_hours_month = 760;
+  assert.match(r(over, Date.UTC(2026, 11, 31, 23) / 1000), /Compute pool exhausted/);
+});
+
 test("flags high egress (>=75% of 10 TB), disk over 200 GB, non-zero bill, and free-limit change warnings", () => {
   const snap = fixture();
   snap.nodes[0].cost_guard.disk_gb = 210;

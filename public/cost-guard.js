@@ -396,6 +396,15 @@
       }
     }
 
+    // A VM that runs all month passes 90% of the pool and still stays free, so
+    // high usage only matters when the hours left would push it over the limit.
+    // Usage so far is included because the shape may have changed mid-month.
+    var monthEnd = Date.UTC(cal.year, cal.monthIndex + 1, 1) / 1000;
+    var hoursLeft = Math.max(0, Math.min(monthHours, (monthEnd - nowSec) / 3600));
+    var willExceed = runsOutBeforeMonthEnd ||
+      totalOcpuHours + totalOcpu * hoursLeft > limits.ocpu_hours_month ||
+      totalGbHours + totalRamGb * hoursLeft > limits.gb_hours_month;
+
     // Evaluate alerts
     var alerts = [];
 
@@ -421,13 +430,13 @@
         severity: "critical",
         label: "Compute pool exhausted (" + Math.round(computePct) + "%)"
       });
-    } else if (computePct >= 90) {
+    } else if (willExceed && computePct >= 90) {
       alerts.push({
         id: "compute-critical",
         severity: "critical",
         label: "Compute " + Math.round(computePct) + "% of free pool"
       });
-    } else if (computePct >= 75) {
+    } else if (willExceed && computePct >= 75) {
       alerts.push({
         id: "compute-warning",
         severity: "warning",
@@ -526,6 +535,10 @@
         "</div></div>";
     }
 
+    function computeMeterClass(pct) {
+      return willExceed || pct >= 100 ? meterClass(pct, 75, 90) : "";
+    }
+
     var diskMeterTone = totalDiskGb > limits.disk_gb
       ? "bad"
       : (totalDiskGb >= limits.disk_gb * 0.9 ? "warn" : "");
@@ -562,7 +575,7 @@
       "<span>OCPU-hours</span>" +
       '<strong class="mono">' + escapeHTML(ocpuValueText) + "</strong>" +
       "</div>" +
-      '<div class="meter"><span class="' + meterClass(ocpuPct, 75, 90) +
+      '<div class="meter"><span class="' + computeMeterClass(ocpuPct) +
       '" style="width:' + clampPercent(ocpuPct).toFixed(1) + '%"></span></div>' +
       "</div>" +
       '<div class="resource-line" data-metric="gb-hours">' +
@@ -570,7 +583,7 @@
       "<span>Memory GB-hours</span>" +
       '<strong class="mono">' + escapeHTML(gbValueText) + "</strong>" +
       "</div>" +
-      '<div class="meter"><span class="' + meterClass(gbPct, 75, 90) +
+      '<div class="meter"><span class="' + computeMeterClass(gbPct) +
       '" style="width:' + clampPercent(gbPct).toFixed(1) + '%"></span></div>' +
       "</div>" +
       '<div class="resource-line" data-metric="projection">' +
