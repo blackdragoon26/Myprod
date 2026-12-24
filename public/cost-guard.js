@@ -18,8 +18,8 @@
   ];
 
   var FREE_LIMITS = Object.freeze({
-    ocpu_hours_month: 1500,
-    gb_hours_month: 9000,
+    ocpu_hours_month: 3000,
+    gb_hours_month: 18000,
     disk_gb: 200,
     egress_tb_month: 10
   });
