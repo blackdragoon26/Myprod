@@ -48,12 +48,10 @@ test("five tasks or fewer need no button", () => {
   assert.ok(!fleets().render(snap("shared", 5), NOW).includes("data-fleet-all"));
 });
 
-test("only the finished phase fleets start collapsed, with counts still visible", () => {
-  for (const [name, open] of [["shared", true], ["phase2", false], ["phase3", false]]) {
-    const out = fleets().render(snap(name, 1), NOW);
-    assert.equal(out.includes('<details class="card" open>'), open, name);
-    assert.match(out, /<summary[\s\S]*data-count="ready"[\s\S]*<\/summary>/);
-  }
+test("every fleet starts open, with counts in its summary", () => {
+  const out = fleets().render(snap("any-name", 1), NOW);
+  assert.ok(out.includes('<details class="card" open>'));
+  assert.match(out, /<summary[\s\S]*data-count="ready"[\s\S]*<\/summary>/);
 });
 
 test("toggles survive the next poll", async () => {
@@ -61,16 +59,17 @@ test("toggles survive the next poll", async () => {
   const list = { innerHTML: "", addEventListener: (type, fn) => { if (type === "click") click = fn; }, removeEventListener() {} };
   const settle = () => new Promise((r) => setTimeout(r, 5));
   fleets().mount({ panel: {}, list, status: { textContent: "" }, getToken: async () => "t",
-    fetch: async () => new Response(JSON.stringify({ now: NOW, snapshots: [snap("phase2", 8)] })),
+    fetch: async () => new Response(JSON.stringify({ now: NOW, snapshots: [snap("queue", 8), { hostname: "silent", fleets: [] }] })),
     setInterval: (fn) => { tick = fn; return 1; }, clearInterval() {} });
   await settle();
   const target = (control) => ({ target: { closest: () => control } });
-  click(target({ dataset: { fleetOpen: "h/phase2" }, parentElement: { open: false } }));
-  click(target({ dataset: { fleetAll: "h/phase2" }, getAttribute: () => "false" }));
+  click(target({ dataset: { fleetOpen: "h/queue" }, parentElement: { open: true } }));
+  click(target({ dataset: { fleetAll: "h/queue" }, getAttribute: () => "false" }));
   tick();
   await settle();
-  assert.ok(list.innerHTML.includes('<details class="card" open>'));
+  assert.ok(!list.innerHTML.includes('<details class="card" open>'));
   assert.equal(rows(list.innerHTML).length, 8);
+  assert.ok(!list.innerHTML.includes("silent"), "a machine with no fleets has no heading");
 });
 
 test("every alias maps to the pool's machine name, including graph runners", () => {

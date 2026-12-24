@@ -104,6 +104,7 @@
     if (typeof kind !== "string") return "idle";
     var k = kind.trim().toLowerCase();
     if (k === "review" || k === "reviewer" || k === "reviewing") return "review";
+    if (k === "boss") return "boss";
     if (k === "worker" || k === "writer" || k === "running" || k === "work") return "worker";
     return "idle";
   }
@@ -231,7 +232,32 @@
     return totals;
   }
 
-  function collectMachines(fleets, nodeMap) {
+  // One short word per agent: the job it is doing, or whether it could take one.
+  function agentBadge(machine, agent, benched) {
+    if (agent.role === "review") return "critic";
+    if (agent.role !== "idle") return agent.role;
+    if (machine.online === false) return "offline";
+    if (benched[agent.provider]) return "resting";
+    return machine.paused ? "paused" : "ready";
+  }
+
+  function benchedProviders(fleets) {
+    var benched = Object.create(null);
+    fleets.forEach(function (fleet) {
+      (Array.isArray(fleet.benches) ? fleet.benches : []).forEach(function (bench) {
+        if (isObject(bench) && typeof bench.provider === "string") benched[bench.provider.trim()] = true;
+      });
+    });
+    return benched;
+  }
+
+  function providerLabel(ai, provider) {
+    var catalog = isObject(ai) && isObject(ai.catalog) ? ai.catalog : {};
+    var entry = Object.prototype.hasOwnProperty.call(catalog, provider) ? catalog[provider] : null;
+    return isObject(entry) && typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : provider;
+  }
+
+  function collectMachines(fleets, nodeMap, ai) {
     var byName = Object.create(null);
     var order = [];
 
@@ -281,6 +307,7 @@
           provider: provider,
           brand: providerBrand(provider),
           role: "idle",
+          model: "",
           task_id: null
         };
         machine.agentsByProvider[provider] = agent;
@@ -313,6 +340,17 @@
           ensureAgent(machine, entry.provider);
         }
 
+        if (entry.paused === true) machine.paused = true;
+        // A runner can hold several attempts; mark every AI that is working.
+        (Array.isArray(entry.active_attempts) ? entry.active_attempts : []).forEach(function (attempt) {
+          if (!isObject(attempt) || machine.online === false) return;
+          var busy = ensureAgent(machine, attempt.provider);
+          if (!busy || busy.task_id) return;
+          busy.role = normalizeRole(attempt.kind) === "idle" ? "worker" : normalizeRole(attempt.kind);
+          busy.task_id = typeof attempt.task_id === "string" ? attempt.task_id.trim() : null;
+          busy.model = typeof attempt.model === "string" ? attempt.model.trim() : "";
+        });
+
         var runnerTask = typeof entry.task_id === "string" ? entry.task_id.trim() : "";
         if (runnerTask && machine.online !== false) {
           var activeProvider = typeof entry.provider === "string" && entry.provider.trim()
@@ -328,6 +366,21 @@
           }
         }
       }
+    }
+
+    // The chat runs beside the queue, on a machine of its own choosing.
+    var chat = isObject(ai) && isObject(ai.chat) ? ai.chat : null;
+    var chatMachine = chat ? ensureMachine(chat.runner, { online: true, explicit: false }) : null;
+    if (chatMachine) {
+      (Array.isArray(chat.providers) ? chat.providers : []).forEach(function (provider) {
+        ensureAgent(chatMachine, provider);
+      });
+      (Array.isArray(chat.active) ? chat.active : []).forEach(function (turn) {
+        var talking = isObject(turn) && chatMachine.online !== false ? ensureAgent(chatMachine, turn.provider) : null;
+        if (!talking || talking.role !== "idle") return;
+        talking.role = "boss";
+        talking.model = typeof turn.model === "string" ? turn.model.trim() : "";
+      });
     }
 
     // Pass 2: Active live streams (infer runners/agents and active state).
@@ -850,7 +903,7 @@
     return html;
   }
 
-  function renderMachines(machineRects, agentPos) {
+  function renderMachines(machineRects, agentPos, ai, benched) {
     var html = '<g class="agent-graph-machines">';
 
     for (var i = 0; i < machineRects.length; i++) {
@@ -919,16 +972,18 @@
           var pos = agentPos[key];
           if (!pos) continue;
 
-          var isActive = ag.role === "worker" || ag.role === "review";
+          var isActive = ag.role !== "idle";
+          var badge = agentBadge(machine, ag, benched);
+          var detail = ag.model || ag.task_id;
           var accent = brandAccent(ag.brand);
           var agFill = isActive ? "var(--surface-2, #f8f8f8)" : "var(--surface, #ffffff)";
           var agStroke = isActive ? accent : "var(--border, #e0e0e0)";
           var roleFill = ag.role === "review"
             ? "rgba(124, 58, 237, 0.12)"
-            : (ag.role === "worker" ? "rgba(37, 99, 235, 0.12)" : "var(--surface-3, #ededed)");
+            : (isActive ? "rgba(37, 99, 235, 0.12)" : "var(--surface-3, #ededed)");
           var roleColor = ag.role === "review"
             ? "#7c3aed"
-            : (ag.role === "worker" ? "#2563eb" : "var(--text-muted, #535353)");
+            : (isActive ? "#2563eb" : "var(--text-muted, #535353)");
 
           html += '<g class="agent-graph-agent" data-agent="' + escapeHTML(key) +
             '" data-provider="' + escapeHTML(ag.provider) +
@@ -940,16 +995,16 @@
             '" stroke-width="' + (isActive ? "1.5" : "1") + '"></rect>' +
             '<g transform="translate(' + num(pos.x + 9) + "," + num(pos.y + 14) + ')">' +
             providerIcon(ag.brand) + "</g>" +
-            '<text x="' + num(pos.x + 31) + '" y="' + num(pos.y + (ag.task_id ? 19 : 26)) +
+            '<text x="' + num(pos.x + 31) + '" y="' + num(pos.y + (detail ? 19 : 26)) +
             '" font-family="' + escapeHTML(FONT_SANS) +
             '" font-size="12" font-weight="600" fill="var(--text, #171717)">' +
-            escapeHTML(clip(ag.provider, 18)) + "</text>";
+            escapeHTML(clip(providerLabel(ai, ag.provider), 22)) + "</text>";
 
-          if (ag.task_id) {
+          if (detail) {
             html += '<text x="' + num(pos.x + 31) + '" y="' + num(pos.y + 34) +
               '" font-family="' + escapeHTML(FONT_MONO) +
               '" font-size="10.5" fill="var(--text-muted, #535353)">' +
-              escapeHTML(clip(ag.task_id, 22)) + "</text>";
+              escapeHTML(clip(detail, 24)) + "</text>";
           }
 
           var roleBadgeW = 54;
@@ -960,7 +1015,7 @@
             '<text x="' + num(roleBadgeX + roleBadgeW / 2) + '" y="' + num(roleBadgeY + 12.5) +
             '" text-anchor="middle" font-family="' + escapeHTML(FONT_MONO) +
             '" font-size="10" font-weight="600" fill="' + roleColor + '">' +
-            escapeHTML(ag.role) + "</text></g>";
+            escapeHTML(badge) + "</text></g>";
         }
       }
 
@@ -1049,7 +1104,7 @@
 
       var nodeMap = indexNodes(nodesSnapshot);
       var counts = aggregateCounts(validFleets);
-      var machines = collectMachines(validFleets, nodeMap);
+      var machines = collectMachines(validFleets, nodeMap, agentsSnapshot.ai);
       var layout = computeLayout(machines);
       var edges = collectEdges(validFleets, layout.agentPos);
       var routedEdges = routeEdges(edges, layout.agentPos, layout.qPos);
@@ -1075,7 +1130,7 @@
         '" role="img" aria-label="Agent topology graph" style="width:100%;height:auto;display:block;max-width:100%;">' +
         renderDefs() +
         renderQueueNode(layout.qPos, counts) +
-        renderMachines(layout.machineRects, layout.agentPos) +
+        renderMachines(layout.machineRects, layout.agentPos, agentsSnapshot.ai, benchedProviders(validFleets)) +
         renderEdges(routedEdges) +
         "</svg>";
 
