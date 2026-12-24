@@ -100,16 +100,6 @@
     return Math.round(span / 86400) + "d";
   }
 
-  function formatMem(used, total) {
-    if (!isFiniteNumber(used) || !isFiniteNumber(total) || total <= 0 || used < 0) return "";
-    var GiB = 1024 * 1024 * 1024;
-    var MiB = 1024 * 1024;
-    if (total >= GiB) {
-      return (used / GiB).toFixed(1) + "/" + (total / GiB).toFixed(1) + " GiB";
-    }
-    return Math.round(used / MiB) + "/" + Math.round(total / MiB) + " MiB";
-  }
-
   function normalizeRole(kind) {
     if (typeof kind !== "string") return "idle";
     var k = kind.trim().toLowerCase();
@@ -213,23 +203,9 @@
       var host = typeof item.hostname === "string" ? item.hostname.trim() : "";
       if (!host) continue;
 
-      var cpu = isFiniteNumber(item.cpu_total)
-        ? clamp(item.cpu_total, 0, 100)
-        : (isFiniteNumber(item.cpu_percent) ? clamp(item.cpu_percent, 0, 100) : null);
-
-      var memUsed = isFiniteNumber(item.mem_used)
-        ? item.mem_used
-        : (isObject(item.ram) && isFiniteNumber(item.ram.used_bytes) ? item.ram.used_bytes : null);
-      var memTotal = isFiniteNumber(item.mem_total)
-        ? item.mem_total
-        : (isObject(item.ram) && isFiniteNumber(item.ram.total_bytes) ? item.ram.total_bytes : null);
-
       map[host.toLowerCase()] = {
         hostname: host,
         arch: typeof item.arch === "string" ? item.arch.trim() : "",
-        cpu: cpu,
-        memUsed: memUsed,
-        memTotal: memTotal,
         stale: item.stale === true
       };
     }
@@ -514,22 +490,6 @@
     return edges;
   }
 
-  function formatNodeMetrics(node) {
-    if (!node) return "";
-    var parts = [];
-    if (isFiniteNumber(node.cpu)) {
-      parts.push("CPU " + Math.round(node.cpu) + "%");
-    }
-    var mem = formatMem(node.memUsed, node.memTotal);
-    if (mem) {
-      parts.push("RAM " + mem);
-    }
-    if (node.stale) {
-      parts.push("stale");
-    }
-    return parts.join(" \u00b7 ");
-  }
-
   function computeLayout(machines) {
     var leftMachines = [];
     var rightMachines = [];
@@ -554,7 +514,7 @@
       var y = PAD_Y;
       for (var idx = 0; idx < list.length; idx++) {
         var machine = list[idx];
-        var metricsLine = formatNodeMetrics(machine.node);
+        var metricsLine = machine.node && machine.node.stale ? "stale" : "";
         var headerH = metricsLine ? 62 : 44;
         var count = machine.agentOrder.length;
         var bodyH = count > 0
