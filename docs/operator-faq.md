@@ -134,6 +134,11 @@ live ones every few seconds; a machine that stops reporting is marked **Stale**.
 locked or unreachable it becomes **Live machines** and lists every reporting
 host, because the pool cards may then be a saved copy.
 
+**Agent fleets** shows the AI that does each job (boss, worker, critic), what it
+can be swapped to, and any project that uses a different one. All of it comes
+from the `ai` block of the fleet's own snapshot, so a swap shows up by itself.
+Each machine lists the AIs it has ready and marks the one that is working.
+
 These are point-in-time host measurements. Short CPU spikes can occur between
 refreshes. Backend reservation values are scheduler capacity promised to an
 app, not current process usage. Capacity decisions should consider sustained

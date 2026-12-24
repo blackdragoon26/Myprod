@@ -21,8 +21,6 @@
   ];
   var STALE_AFTER = 30;
   var RECENT_TASKS = 5;
-  // Finished queues, kept for reference but closed until someone opens them.
-  var COLLAPSED_FLEETS = ["phase2", "phase3"];
 
   function isObject(value) {
     return typeof value === "object" && value !== null;
@@ -159,7 +157,7 @@
     var live = Array.isArray(entry.live) ? entry.live : [];
 
     var key = host + "/" + name;
-    var open = viewFlag(view, "open", key, COLLAPSED_FLEETS.indexOf(name) < 0);
+    var open = viewFlag(view, "open", key, true);
 
     var html = '<section class="agent-fleet" data-fleet="' + escapeHTML(name) + '">' +
       '<details class="card"' + (open ? " open" : "") + ">" +
@@ -259,7 +257,10 @@
     function draw() {
       if (!latest) return;
       var focused = focusedControl();
-      list.innerHTML = latest.snapshots.map(function (snapshot) {
+      list.innerHTML = latest.snapshots.filter(function (snapshot) {
+        // A machine that sends no fleets has nothing to list.
+        return !(isObject(snapshot) && Array.isArray(snapshot.fleets) && snapshot.fleets.length === 0);
+      }).map(function (snapshot) {
         return render(named(snapshot), latest.now, view);
       }).join("");
       if (!focused) return;
@@ -334,6 +335,7 @@
           clearTimer();
           list.innerHTML = "";
           setStatus("You are not allowed to view agent fleets.");
+          notifySnapshot(null);
           return;
         }
         if (!response.ok) {
