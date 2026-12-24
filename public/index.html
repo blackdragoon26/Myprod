@@ -325,8 +325,6 @@
     /* ---------- Grid ---------- */
     .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
     .span-4 { grid-column: span 4; }
-    .span-5 { grid-column: span 5; }
-    .span-7 { grid-column: span 7; }
     .span-8 { grid-column: span 8; }
     .span-12 { grid-column: span 12; }
 
@@ -482,6 +480,8 @@
       62% { opacity: .35; transform: translate(7px, -6px); }
     }
     .pool-hint { color: var(--text-muted); font-size: 12px; }
+    .pool-totals { display: grid; gap: 12px; }
+    .pool-totals:empty { display: none; }
     .pool-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .pool-metric { display: grid; gap: 3px; min-width: 0; }
     .pool-metric span { color: var(--text-muted); font-size: 11px; }
@@ -571,7 +571,7 @@
       .rail-spacer { display: none; }
       .rail-button { width: auto; }
       header { grid-template-columns: 1fr; }
-      .span-4, .span-5, .span-7, .span-8, .span-12 { grid-column: span 12; }
+      .span-4, .span-8, .span-12 { grid-column: span 12; }
       .top-actions { justify-content: flex-start; }
     }
     @media (max-width: 720px) {
@@ -1700,20 +1700,78 @@
       return latestHosts.find((item) => item?.hostname === node.host);
     }
 
-    // The vivobook pool node is a guest VM, so the laptop itself gets its own block.
-    // Elsewhere host metrics only stand in when the pool has no telemetry.
-    function hostSummary(node) {
-      const guest = node.sprite === "vivobook";
-      if (!guest && hasPoolTelemetry(node.resource)) return "";
+    // One entry per machine: a leftover report under an old name must not win or count twice.
+    function uniqueHosts(nodes) {
+      const byName = new Map();
+      const unnamed = [];
+      const better = (a, b) => (a.stale === true) !== (b.stale === true)
+        ? b.stale === true : (Number(a.last_seen) || 0) > (Number(b.last_seen) || 0);
+      for (const node of nodes) {
+        if (!node?.hostname) { unnamed.push(node); continue; }
+        const known = byName.get(node.hostname);
+        if (!known || better(node, known)) byName.set(node.hostname, node);
+      }
+      return [...byName.values(), ...unnamed];
+    }
+
+    // Pool status is only fetched on demand, so fresh host metrics win when we have them.
+    // The vivobook pool node is a guest VM: the laptop's numbers never replace the guest's.
+    function liveResource(node) {
+      const host = node.sprite === "vivobook" ? null : hostMetrics(node);
+      if (!host || host.stale === true || !(host.mem_total > 0)) return node.resource;
+      return {
+        status: "ready", cpuUsedPercent: host.cpu_total,
+        memoryUsedBytes: host.mem_used, memoryTotalBytes: host.mem_total,
+        diskUsedBytes: host.disk_used, diskTotalBytes: host.disk_total
+      };
+    }
+
+    function missingHost(absent) {
+      const text = { loading: "Loading live metrics…", failed: "Live metrics are unavailable.",
+        "signed-out": "Sign in to load live metrics." }[hostsState] || absent;
+      return `<p class="muted">${text}</p>`;
+    }
+
+    function hostBadge(node) {
+      if (hostMetrics(node)?.stale !== true) return "";
+      return ` ${pill(node.sprite === "vivobook" ? "Laptop stale" : "Stale", "warn")}`;
+    }
+
+    function machineMetrics(node) {
+      const summary = resourceSummary([liveResource(node)]);
+      if (summary.available) return `<div class="node-stat-list">
+        ${metric("CPU", `${summary.cpuPercent.toFixed(1)}% used`, `${(100 - summary.cpuPercent).toFixed(1)}%`, summary.cpuPercent)}
+        ${metric("Memory", `${formatBytes(summary.memoryUsedBytes)} used`, formatBytes(Math.max(0, summary.memoryTotalBytes - summary.memoryUsedBytes)), summary.memoryPercent)}
+        ${metric("Root disk", `${formatBytes(summary.diskUsedBytes)} used`, formatBytes(Math.max(0, summary.diskTotalBytes - summary.diskUsedBytes)), summary.diskPercent)}
+      </div>`;
+      if (node.sprite === "vivobook") return `<p class="muted">${node.planned ? "Guest enrollment pending." : "No guest telemetry available."}</p>`;
       const host = hostMetrics(node);
-      const body = host ? hostUsage(host)
-        : `<p class="muted">${guest ? "Laptop is not reporting." : "No host telemetry available."}</p>`;
-      return guest ? `<div class="backend-reservations"><h4>Laptop</h4>${body}</div>` : body;
+      return host ? hostUsage(host) : missingHost("No host telemetry available.");
+    }
+
+    function laptopMetrics(node) {
+      const host = hostMetrics(node);
+      return host ? hostUsage(host) : missingHost("Laptop is not reporting.");
     }
 
     function hostDetails(node) {
       const host = hostMetrics(node);
-      return host ? `${host.stale === true ? pill("Stale", "warn") : ""}${hostFacts(host)}` : `<p class="muted">No uptime or core data reported.</p>`;
+      return host ? hostFacts(host) : missingHost("No uptime or core data reported.");
+    }
+
+    function poolTotals(nodes) {
+      const summary = resourceSummary(nodes.map(liveResource));
+      return summary.available ? `<span class="pool-metrics">
+              <span class="pool-metric"><span>CPU average</span><strong>${summary.cpuPercent.toFixed(1)}%</strong></span>
+              <span class="pool-metric"><span>Memory</span><strong>${formatBytes(summary.memoryUsedBytes)} / ${formatBytes(summary.memoryTotalBytes)}</strong></span>
+              <span class="pool-metric"><span>Root disk</span><strong>${formatBytes(summary.diskUsedBytes)} / ${formatBytes(summary.diskTotalBytes)}</strong></span>
+            </span><span class="pool-hint">Telemetry from ${summary.available} of ${nodes.length} machines</span>` : "";
+    }
+
+    // Parts of the pool that follow the 3 s host poll without redrawing the cards.
+    const hostSlots = { badge: hostBadge, metrics: machineMetrics, laptop: laptopMetrics, details: hostDetails };
+    function hostSlot(name, node, tag = "div") {
+      return `<${tag} data-host-slot="${name}" data-machine="${escapeHTML(node.name)}">${hostSlots[name](node)}</${tag}>`;
     }
 
     function nodeStateText(live) {
@@ -1733,19 +1791,22 @@
     }
 
     function updateHostSlots() {
-      const nodes = new Map(poolNodes().map((node) => [node.name, node]));
+      const nodes = poolNodes();
+      const byName = new Map(nodes.map((node) => [node.name, node]));
       for (const slot of resourceGrid.querySelectorAll("[data-host-slot]")) {
-        const node = nodes.get(slot.dataset.machine);
-        if (node) slot.innerHTML = slot.dataset.hostSlot === "summary" ? hostSummary(node) : hostDetails(node);
+        const node = byName.get(slot.dataset.machine);
+        if (slot.dataset.hostSlot === "totals") slot.innerHTML = poolTotals(nodes);
+        else if (node) slot.innerHTML = hostSlots[slot.dataset.hostSlot](node);
       }
     }
 
-    // Hosts already on a pool card are not repeated. If the pool is locked or
-    // unreachable, every reporting host still shows here.
+    // Hosts already on a live pool card are not repeated. When the pool is locked or
+    // unreachable its cards may be a saved copy, so every reporting host shows here.
     function renderOtherHosts() {
-      const poolVisible = !document.getElementById("resources").hidden;
-      const inPool = new Set(poolVisible ? poolNodes().map((node) => node.host) : []);
-      const others = latestHosts.filter((host) => !inPool.has(host?.hostname));
+      const waiting = !poolChecked && performance.now() < 5000;
+      const inPool = new Set(agentConnected ? poolNodes().map((node) => node.host) : []);
+      const others = waiting ? [] : latestHosts.filter((host) => !inPool.has(host?.hostname));
+      fleetTitle.textContent = agentConnected ? "Other machines" : "Live machines";
       fleetNodes.innerHTML = others.map(fleetNodeCard).join("");
       fleetPanel.hidden = !fleetPoller || (!others.length && !fleetStatus.textContent);
     }
@@ -1757,27 +1818,28 @@
       if (summary.parentElement.open) openMachineDetails.delete(summary.dataset.machine);
       else openMachineDetails.add(summary.dataset.machine);
     });
+    // Also covers sections the browser opens itself, such as find-in-page.
+    resourceGrid.addEventListener("toggle", (event) => {
+      const machine = event.target.querySelector?.("summary[data-machine]")?.dataset.machine;
+      if (machine === undefined) return;
+      if (event.target.open) openMachineDetails.add(machine);
+      else openMachineDetails.delete(machine);
+    }, true);
 
     function poolNodeCard(node) {
       const live = latestState.Nodes?.[node.name] || {};
       const heldState = ["reserved", "draining", "frozen"].find((state) => state === nodeStateText(live));
       const guest = node.sprite === "vivobook";
       const machine = escapeHTML(node.name);
-      const summary = resourceSummary([node.resource]);
       const reservations = (latestCompute?.workspaces || []).filter((ws) => ws.slot?.node === node.name);
-      const metrics = summary.available ? `<div class="node-stat-list">
-        ${metric("CPU", `${summary.cpuPercent.toFixed(1)}% used`, `${(100 - summary.cpuPercent).toFixed(1)}%`, summary.cpuPercent)}
-        ${metric("Memory", `${formatBytes(summary.memoryUsedBytes)} used`, formatBytes(Math.max(0, summary.memoryTotalBytes - summary.memoryUsedBytes)), summary.memoryPercent)}
-        ${metric("Root disk", `${formatBytes(summary.diskUsedBytes)} used`, formatBytes(Math.max(0, summary.diskTotalBytes - summary.diskUsedBytes)), summary.diskPercent)}
-      </div>` : guest ? `<p class="muted">${node.planned ? "Guest enrollment pending." : "No guest telemetry available."}</p>` : "";
       return `<article class="pool-node-card">
         <div class="pool-node-head">
           ${poolSprite(node)}
           <div><h3>${escapeHTML(node.label)}</h3><p>${escapeHTML(node.description)}</p>
-            ${pill(node.status, nodeTone(node.status))}${heldState ? ` ${statePill(heldState)}` : ""}</div>
+            ${pill(node.status, nodeTone(node.status))}${heldState ? ` ${statePill(heldState)}` : ""}${hostSlot("badge", node, "span")}</div>
         </div>
-        ${guest ? `<div class="backend-reservations"><h4>Compute VM</h4>${metrics}</div>` : metrics}
-        <div data-host-slot="summary" data-machine="${machine}">${hostSummary(node)}</div>
+        ${guest ? `<div class="backend-reservations"><h4>Compute VM</h4>${hostSlot("metrics", node)}</div>
+        <div class="backend-reservations"><h4>Laptop</h4>${hostSlot("laptop", node)}</div>` : hostSlot("metrics", node)}
         <div class="backend-reservations"><h4>Managed backends</h4>${backendReservations(node.name)}</div>
         ${node.worker ? `<div class="backend-reservations"><h4>Workspace reservations · ${reservations.length}/${escapeHTML(node.worker.slots)}</h4>
           ${reservations.map((ws) => {
@@ -1786,8 +1848,8 @@
           }).join("") || '<p class="backend-empty">No workspaces reserved.</p>'}
         </div>` : ""}
         <details class="machine-details"${openMachineDetails.has(node.name) ? " open" : ""}>
-          <summary data-machine="${machine}">Details</summary>
-          <div data-host-slot="details" data-machine="${machine}">${hostDetails(node)}</div>
+          <summary data-machine="${machine}" aria-label="Details for ${escapeHTML(node.label)}">Details</summary>
+          ${hostSlot("details", node)}
           ${networkRows(node)}
         </details>
       </article>`;
@@ -1809,7 +1871,6 @@
       const focusMachine = resourceGrid.contains(document.activeElement) ? document.activeElement.dataset.machine : undefined;
       const nodes = poolNodes();
       const ready = nodes.filter((node) => node.status === "ready").length;
-      const summary = resourceSummary(nodes.map((node) => node.resource));
       const reveal = animate ? " pool-reveal" : "";
       if (resourceChartExpanded) {
         resourceGrid.innerHTML = `<div class="pool-shell${reveal}">
@@ -1822,12 +1883,8 @@
             <span class="pool-ring-copy"><strong>${ready}/${nodes.length}</strong><span>Nodes ready</span></span>
           </span>
           <span class="pool-summary">
-            <span class="pool-roster">${nodes.map((node) => `<span class="pool-node-label">${poolSprite(node)}<span>${escapeHTML(node.label)}<span class="sr-only"> · ${escapeHTML(node.status)}</span></span></span>`).join("")}</span>
-            ${summary.available ? `<span class="pool-metrics">
-              <span class="pool-metric"><span>CPU average</span><strong>${summary.cpuPercent.toFixed(1)}%</strong></span>
-              <span class="pool-metric"><span>Memory</span><strong>${formatBytes(summary.memoryUsedBytes)} / ${formatBytes(summary.memoryTotalBytes)}</strong></span>
-              <span class="pool-metric"><span>Root disk</span><strong>${formatBytes(summary.diskUsedBytes)} / ${formatBytes(summary.diskTotalBytes)}</strong></span>
-            </span><span class="pool-hint">Telemetry from ${summary.available} of ${nodes.length} machines</span>` : ""}
+            <span class="pool-roster">${nodes.map((node) => `<span class="pool-node-label">${poolSprite(node)}<span>${escapeHTML(node.label)}<span class="sr-only"> · ${escapeHTML(node.status)}</span></span>${hostSlot("badge", node, "span")}</span>`).join("")}</span>
+            <span class="pool-totals" data-host-slot="totals">${poolTotals(nodes)}</span>
             <span class="pool-hint">View machines →</span>
           </span>
         </button>`;
@@ -1883,6 +1940,7 @@
     function setUnlocked(unlocked) {
       if (!unlocked && window.closeCredentialDialogs) window.closeCredentialDialogs();
       agentConnected = unlocked;
+      poolChecked = true;
       agentOutputPanel.hidden = !unlocked;
       if (!unlocked) {
         latestCompute = null;
@@ -2584,12 +2642,15 @@
     }
 
     const fleetPanel = document.getElementById("fleet-panel");
+    const fleetTitle = document.getElementById("fleet-title");
     const fleetNodes = document.getElementById("fleet-nodes");
     const fleetStatus = document.getElementById("fleet-status");
     const costGuardPanel = document.getElementById("cost-guard-panel");
     const costGuardList = document.getElementById("cost-guard-list");
     let latestFleetData = null;
     let latestHosts = [];
+    let hostsState = "signed-out";
+    let poolChecked = false;
     let latestAgentsData = null;
     let fleetPoller;
 
@@ -2612,9 +2673,18 @@
         for (const key of keys) if (key in copy) copy[key] = canonicalHost(copy[key]);
         return copy;
       }) : items;
+      // An offline entry left over under an old name must not mark the live runner offline.
+      const online = new Map();
+      for (const item of Array.isArray(fleet?.runners) ? fleet.runners : []) {
+        if (item?.runner && item.online !== false) online.set(canonicalHost(item.runner), item.runner);
+      }
+      const current = Array.isArray(fleet?.runners) ? fleet.runners.filter((item) => {
+        const live = online.get(canonicalHost(item?.runner));
+        return !live || item.online !== false || item.runner === live;
+      }) : fleet?.runners;
       return {
         ...fleet,
-        runners: rename(fleet?.runners, ["runner"]),
+        runners: rename(current, ["runner"]),
         live: rename(fleet?.live, ["runner"]),
         tasks: rename(fleet?.tasks, ["worker_runner", "reviewer_runner"])
       };
@@ -2683,7 +2753,7 @@
 
     function hostUsage(data) {
       const overall = data.cpu_total ?? data.cpu_percent ?? data.cpu?.percent ?? data.cpu?.overall;
-      return `${data.stale === true ? pill("Stale", "warn") : ""}<dl class="status-list">
+      return `<dl class="status-list">
         ${statusRow("Overall CPU", fleetPercent(overall))}
         ${statusRow("RAM", fleetBytes({ used: data.mem_used, total: data.mem_total }) ?? fleetStorage(data.ram ?? data.memory))}
         ${statusRow("Disk", fleetBytes({ used: data.disk_used, total: data.disk_total }) ?? fleetStorage(data.disk))}
@@ -2709,14 +2779,15 @@
     function fleetNodeCard(node) {
       const data = node ?? {};
       return `<article class="pool-node-card">
-        <div class="pool-node-head"><h3>${escapeHTML(data.hostname || "Unknown host")}</h3></div>
+        <div class="pool-node-head"><h3>${escapeHTML(data.hostname || "Unknown host")}</h3>${data.stale === true ? pill("Stale", "warn") : ""}</div>
         ${hostUsage(data)}
         ${hostFacts(data)}
       </article>`;
     }
 
-    function showHosts(hosts, status) {
+    function showHosts(hosts, state, status = "") {
       latestHosts = hosts;
+      hostsState = state;
       if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
       updateHostSlots();
       renderOtherHosts();
@@ -2728,7 +2799,7 @@
       fleetPoller = undefined;
       latestFleetData = null;
       renderCostGuard(null);
-      showHosts([], "");
+      showHosts([], session ? "loading" : "signed-out");
       if (!session) return;
 
       const controller = new AbortController();
@@ -2749,14 +2820,14 @@
           if (signal.aborted) return;
           const reported = Array.isArray(data) ? data : data?.nodes;
           if (!Array.isArray(reported)) throw new Error("Invalid Fleet response");
-          const nodes = reported.map((node) => node && typeof node === "object" ? { ...node, hostname: canonicalHost(node.hostname) } : node);
+          const nodes = uniqueHosts(reported.map((node) => node && typeof node === "object" ? { ...node, hostname: canonicalHost(node.hostname) } : node));
           latestFleetData = Array.isArray(data) ? { nodes, now: Date.now() / 1000 } : { ...data, nodes };
-          showHosts(nodes, nodes.length ? "" : "No nodes reporting metrics.");
+          showHosts(nodes, "loaded", nodes.length ? "" : "No nodes reporting metrics.");
           renderCostGuard(latestFleetData);
           if (latestAgentsData) renderAgentGraph(latestAgentsData, latestFleetData);
         } catch {
           if (signal.aborted) return;
-          showHosts([], "Machine metrics are unavailable.");
+          showHosts([], "failed", "Machine metrics are unavailable.");
         } finally {
           pending = false;
         }
@@ -2788,6 +2859,7 @@
         fetch: (...a) => fetch(...a),
         setInterval: (...a) => setInterval(...a),
         clearInterval: (...a) => clearInterval(...a),
+        hostName: (name) => canonicalHost(name),
         onSnapshot: (data) => {
           latestAgentsData = data;
           renderAgentGraph(latestAgentsData, latestFleetData);

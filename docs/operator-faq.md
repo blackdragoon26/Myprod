@@ -123,9 +123,16 @@ The dashboard reads actual client statistics from Nomad for every node:
 The default visualization combines all reporting Oracle nodes into one pool
 circle. Its overall percentage is the simple mean of the combined CPU, memory,
 and root-disk percentages. Select the circle to split it into one circle per
-Oracle node. The expanded view keeps the live host measurements visible and
-lists the managed backends placed on each node with their configured Nomad CPU
-and memory reservations.
+Oracle node. The expanded view lists the managed backends placed on each node
+with their configured Nomad CPU and memory reservations. **Details** on a card
+holds uptime, cores, GPU, IP addresses and pool state. The vivobook card shows
+its compute VM and the laptop separately.
+
+Machines that run the fleet reporter replace the Nomad numbers with their own
+live ones every few seconds; a machine that stops reporting is marked **Stale**.
+**Other machines** lists reporting hosts without a pool card. When the pool is
+locked or unreachable it becomes **Live machines** and lists every reporting
+host, because the pool cards may then be a saved copy.
 
 These are point-in-time host measurements. Short CPU spikes can occur between
 refreshes. Backend reservation values are scheduler capacity promised to an
