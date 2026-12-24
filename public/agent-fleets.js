@@ -1,7 +1,7 @@
 /* Pure renderer and poller for agent fleet snapshots.
  *
  * Loads without touching the DOM. The dashboard uses:
- *   globalThis.AgentFleets.render(snapshot, now) -> string
+ *   globalThis.AgentFleets.render(snapshot, now, view) -> string
  *   globalThis.AgentFleets.mount(options) -> { stop() }
  * Everything render emits is escaped, so hostile task ids, summaries and log
  * lines stay inert. Malformed snapshots degrade to a short "No agent fleet data"
@@ -20,6 +20,9 @@
     "rejected"
   ];
   var STALE_AFTER = 30;
+  var RECENT_TASKS = 5;
+  // Finished queues, kept for reference but closed until someone opens them.
+  var COLLAPSED_FLEETS = ["phase2", "phase3"];
 
   function isObject(value) {
     return typeof value === "object" && value !== null;
@@ -82,6 +85,18 @@
     }).join("");
   }
 
+  function lastActivity(task) {
+    return isObject(task) && isFiniteNumber(task.last_activity) ? task.last_activity : -Infinity;
+  }
+
+  function newestFirst(tasks) {
+    return tasks.slice().sort(function (a, b) {
+      var left = lastActivity(a);
+      var right = lastActivity(b);
+      return left === right ? 0 : right > left ? 1 : -1;
+    });
+  }
+
   function taskTable(tasks, now) {
     var rows = tasks.map(function (task) {
       var entry = isObject(task) ? task : {};
@@ -118,17 +133,38 @@
     }).join("");
   }
 
-  function renderFleet(fleet, now) {
+  // view.open and view.all hold what the reader toggled, keyed by host and fleet.
+  function viewFlag(view, group, key, fallback) {
+    var flags = isObject(view) && isObject(view[group]) ? view[group] : {};
+    return typeof flags[key] === "boolean" ? flags[key] : fallback;
+  }
+
+  function taskSection(tasks, total, key, now, view) {
+    var all = viewFlag(view, "all", key, false);
+    var sorted = newestFirst(tasks);
+    var html = taskTable(all ? sorted : sorted.slice(0, RECENT_TASKS), now);
+    if (tasks.length <= RECENT_TASKS) return html;
+    var known = Math.max(tasks.length, toCount(total) || 0);
+    var shown = all ? tasks.length : RECENT_TASKS;
+    return html + '<div class="agent-fleet-more"><span class="muted">Latest ' + shown + " of " + known +
+      ' tasks</span><button type="button" data-fleet-all="' + escapeHTML(key) + '" aria-expanded="' + all + '">' +
+      (all ? "Show fewer" : known > tasks.length ? "Show latest " + tasks.length : "Show all") + "</button></div>";
+  }
+
+  function renderFleet(fleet, now, host, view) {
     var entry = isObject(fleet) ? fleet : {};
     var name = text(entry.name, "unnamed");
     var available = entry.available !== false;
     var tasks = Array.isArray(entry.tasks) ? entry.tasks : [];
     var live = Array.isArray(entry.live) ? entry.live : [];
 
+    var key = host + "/" + name;
+    var open = viewFlag(view, "open", key, COLLAPSED_FLEETS.indexOf(name) < 0);
+
     var html = '<section class="agent-fleet" data-fleet="' + escapeHTML(name) + '">' +
-      '<div class="card">' +
-      '<div class="card-head"><h3>' + escapeHTML(name) + "</h3>" +
-      '<div class="actions">' + countPills(entry.counts) + "</div></div>";
+      '<details class="card"' + (open ? " open" : "") + ">" +
+      '<summary class="card-head" data-fleet-open="' + escapeHTML(key) + '"><h3>' + escapeHTML(name) + "</h3>" +
+      '<div class="actions">' + countPills(entry.counts) + "</div></summary>";
 
     if (!available) {
       html += '<p class="muted">Unavailable: ' +
@@ -136,13 +172,13 @@
     }
 
     if (tasks.length > 0) {
-      html += taskTable(tasks, now);
+      html += taskSection(tasks, entry.total_tasks, key, now, view);
     } else if (available) {
       html += '<p class="muted">No tasks</p>';
     }
 
     html += liveBlocks(live, now);
-    html += "</div></section>";
+    html += "</details></section>";
     return html;
   }
 
@@ -150,7 +186,7 @@
     return '<div class="card"><p class="muted">No agent fleet data</p></div>';
   }
 
-  function render(snapshot, now) {
+  function render(snapshot, now, view) {
     var current = isFiniteNumber(now) ? now : Date.now() / 1000;
     try {
       if (!isObject(snapshot) || !Array.isArray(snapshot.fleets)) return emptyBlock();
@@ -162,7 +198,7 @@
         html += '<p class="muted">Stale: snapshot is ' + duration(current - generatedAt) + " old.</p>";
       }
       html += snapshot.fleets.map(function (fleet) {
-        return renderFleet(fleet, current);
+        return renderFleet(fleet, current, rawHost, view);
       }).join("");
       return html;
     } catch (error) {
@@ -201,6 +237,48 @@
     }
 
     var onSnapshot = typeof options.onSnapshot === "function" ? options.onSnapshot : null;
+
+    // The list is redrawn on every poll, so toggles live here, not in the DOM.
+    var view = { open: {}, all: {} };
+    var latest = null;
+
+    function focusedControl() {
+      var active = typeof document !== "undefined" ? document.activeElement : null;
+      if (!active || !active.dataset || typeof list.contains !== "function" || !list.contains(active)) return null;
+      if (active.dataset.fleetOpen !== undefined) return { name: "fleetOpen", key: active.dataset.fleetOpen };
+      if (active.dataset.fleetAll !== undefined) return { name: "fleetAll", key: active.dataset.fleetAll };
+      return null;
+    }
+
+    function draw() {
+      if (!latest) return;
+      var focused = focusedControl();
+      list.innerHTML = latest.snapshots.map(function (snapshot) {
+        return render(snapshot, latest.now, view);
+      }).join("");
+      if (!focused) return;
+      var controls = list.querySelectorAll("[data-fleet-open], [data-fleet-all]");
+      for (var i = 0; i < controls.length; i++) {
+        if (controls[i].dataset[focused.name] === focused.key) {
+          controls[i].focus({ preventScroll: true });
+          return;
+        }
+      }
+    }
+
+    function onClick(event) {
+      var control = event.target && event.target.closest
+        ? event.target.closest("[data-fleet-open], [data-fleet-all]") : null;
+      if (!control) return;
+      if (control.dataset.fleetAll !== undefined) {
+        view.all[control.dataset.fleetAll] = control.getAttribute("aria-expanded") !== "true";
+        draw();
+      } else {
+        // The browser flips <details> itself after this handler.
+        view.open[control.dataset.fleetOpen] = !control.parentElement.open;
+      }
+    }
+    if (typeof list.addEventListener === "function") list.addEventListener("click", onClick);
 
     function notifySnapshot(payload) {
       if (!onSnapshot) return;
@@ -258,9 +336,8 @@
           setStatus("No agent fleets reporting.");
           notifySnapshot(data);
         } else {
-          list.innerHTML = data.snapshots.map(function (snapshot) {
-            return render(snapshot, data.now);
-          }).join("");
+          latest = data;
+          draw();
           setStatus("");
           notifySnapshot(data);
         }
@@ -284,6 +361,8 @@
       stop: function () {
         stopped = true;
         clearTimer();
+        latest = null;
+        if (typeof list.removeEventListener === "function") list.removeEventListener("click", onClick);
         if (controller) {
           controller.abort();
           controller = null;

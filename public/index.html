@@ -404,7 +404,6 @@
       padding: 12px 14px;
     }
     .node-card h3 { font-size: 13px; font-weight: 600; }
-    .node-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
     .node-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
     .node-actions button { height: 30px; padding: 0 10px; font-size: 12px; }
 
@@ -500,6 +499,10 @@
     .pool-node-card .node-stat-list { display: grid; gap: 8px; }
     .pool-node-card .backend-row { overflow-wrap: anywhere; }
     .pool-node-card .backend-row a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+    .pool-node-card [data-host-slot]:empty { display: none; }
+    .machine-details { padding-top: 11px; border-top: 1px solid var(--border); }
+    .machine-details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+    .machine-details h4 { margin-top: 8px; font-size: 12px; }
     .fleet-cores { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
     .pool-reveal { animation: pool-reveal .22s ease-out both; }
     @keyframes pool-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -635,8 +638,17 @@
       #compute-create button { grid-column: 1 / -1; justify-self: start; }
     }
     .agent-fleet { min-width: 0; }
+    .agent-host { margin-bottom: 8px; }
+    .agent-fleet + .agent-host { margin-top: 16px; }
     .agent-fleet + .agent-fleet { margin-top: 12px; }
     .agent-fleet .table-wrap { width: 100%; overflow-x: auto; }
+    .agent-fleet summary { cursor: pointer; list-style: none; justify-content: flex-start; }
+    .agent-fleet summary::-webkit-details-marker { display: none; }
+    .agent-fleet summary::before { content: "▸"; color: var(--text-muted); }
+    .agent-fleet details[open] > summary::before { content: "▾"; }
+    .agent-fleet summary .actions { margin-left: auto; }
+    .agent-fleet details:not([open]) > summary { margin-bottom: 0; }
+    .agent-fleet-more { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 12px; }
     .agent-fleet h4 { margin: 12px 0 6px; font-weight: 500; }
     .agent-log {
       min-height: 0;
@@ -663,7 +675,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
           <span class="rail-label">Overview</span>
         </a>
-        <a class="rail-button" href="#nodes" data-pool-data hidden title="Nodes" aria-label="Nodes">
+        <a class="rail-button" href="#resources" data-pool-data hidden title="Nodes" aria-label="Nodes">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>
           <span class="rail-label">Nodes</span>
         </a>
@@ -759,7 +771,7 @@
 
           <section id="fleet-panel" class="span-12 card" aria-labelledby="fleet-title" hidden>
             <div class="card-head">
-              <h2 id="fleet-title">Fleet</h2>
+              <h2 id="fleet-title">Other machines</h2>
               <span id="fleet-status" class="muted" role="status"></span>
             </div>
             <div id="fleet-nodes" class="pool-node-grid"></div>
@@ -837,16 +849,7 @@
             </div>
           </section>
 
-          <section id="nodes" class="span-5 card" data-pool-data hidden>
-            <div class="card-head">
-              <h2>Nodes</h2>
-            </div>
-            <div id="node-list" class="node-cards">
-              <div class="empty">Sign in to load live nodes.</div>
-            </div>
-          </section>
-
-          <section id="actions" class="span-7 card" data-pool-data hidden>
+          <section id="actions" class="span-12 card" data-pool-data hidden>
             <div class="card-head"><h2>Node Actions</h2></div>
             <div id="node-actions" class="node-cards">
               <div class="empty">Sign in to load node controls.</div>
@@ -1056,7 +1059,7 @@
         </details>
         <details>
           <summary>What does Resource Utilization show?</summary>
-          <div class="faq-answer"><p>The compute pool ring shows readiness across the Oracle machines and Vivobook. Open it to inspect each machine’s telemetry, managed backends and workspace reservations. Reserved CPU and memory show what the scheduler set aside for a workload.</p></div>
+          <div class="faq-answer"><p>The compute pool ring shows readiness across the Oracle machines and vivobook. Open it to inspect each machine’s telemetry, managed backends and workspace reservations. <strong>Details</strong> on a card holds its uptime, cores, GPU and IP addresses. Reserved CPU and memory show what the scheduler set aside for a workload.</p></div>
         </details>
         <details>
           <summary>What can node actions change?</summary>
@@ -1185,7 +1188,6 @@
     const tokenMessage = document.getElementById("token-message");
     const reservationsBody = document.getElementById("reservations-body");
     const resourceGrid = document.getElementById("resource-grid");
-    const nodeList = document.getElementById("node-list");
     const nodeActions = document.getElementById("node-actions");
     const nomadState = document.getElementById("nomad-state");
     const traefikState = document.getElementById("traefik-state");
@@ -1639,7 +1641,8 @@
         const control = node.config?.Role === "control-plane" || node.name === "oracle-main";
         return {
           ...node,
-          label: vivobook ? "Vivobook" : node.name,
+          host: vivobook ? "vivobook" : canonicalHost(node.name),
+          label: vivobook ? "vivobook" : canonicalHost(node.name),
           description: [vivobook ? "AMD64 guest" : control ? "Control plane" : "Worker", vivobook ? node.name : node.worker?.architecture].filter(Boolean).join(" · "),
           sprite: vivobook ? "vivobook" : control ? "control" : "worker",
           status: node.planned ? "Planned" : node.worker?.status || node.resource?.status || "Unknown"
@@ -1686,21 +1689,95 @@
       return workspace.requester || "Operator";
     }
 
+    // One machine, one name: hostnames and runner names map to the pool's name.
+    const HOST_ALIASES = { "openclaw-server": "oracle-worker-1", "worker1": "oracle-worker-1", "main-vnic": "oracle-main" };
+    function canonicalHost(name) {
+      return typeof name === "string" && Object.hasOwn(HOST_ALIASES, name.trim()) ? HOST_ALIASES[name.trim()] : name;
+    }
+
+    const openMachineDetails = new Set();
+    function hostMetrics(node) {
+      return latestHosts.find((item) => item?.hostname === node.host);
+    }
+
+    // The vivobook pool node is a guest VM, so the laptop itself gets its own block.
+    // Elsewhere host metrics only stand in when the pool has no telemetry.
+    function hostSummary(node) {
+      const guest = node.sprite === "vivobook";
+      if (!guest && hasPoolTelemetry(node.resource)) return "";
+      const host = hostMetrics(node);
+      const body = host ? hostUsage(host)
+        : `<p class="muted">${guest ? "Laptop is not reporting." : "No host telemetry available."}</p>`;
+      return guest ? `<div class="backend-reservations"><h4>Laptop</h4>${body}</div>` : body;
+    }
+
+    function hostDetails(node) {
+      const host = hostMetrics(node);
+      return host ? `${host.stale === true ? pill("Stale", "warn") : ""}${hostFacts(host)}` : `<p class="muted">No uptime or core data reported.</p>`;
+    }
+
+    function nodeStateText(live) {
+      return live.ReservedFor ? "reserved" : live.Draining ? "draining" : live.Frozen ? "frozen" : live.Joined ? "joined" : "configured";
+    }
+
+    function networkRows(node) {
+      if (!node.config) return "";
+      const live = latestState.Nodes?.[node.name] || {};
+      return `<dl class="status-list">
+        ${statusRow("Provider", node.config.Provider || "Unknown")}
+        ${statusRow("Public IP", node.config.PublicIP || "None")}
+        ${statusRow("Overlay IP", node.config.OverlayIP || "None")}
+        ${statusRow("Pool state", nodeStateText(live))}
+        ${live.ReservedFor ? statusRow("Project", live.ReservedFor) : ""}
+      </dl>`;
+    }
+
+    function updateHostSlots() {
+      const nodes = new Map(poolNodes().map((node) => [node.name, node]));
+      for (const slot of resourceGrid.querySelectorAll("[data-host-slot]")) {
+        const node = nodes.get(slot.dataset.machine);
+        if (node) slot.innerHTML = slot.dataset.hostSlot === "summary" ? hostSummary(node) : hostDetails(node);
+      }
+    }
+
+    // Hosts already on a pool card are not repeated. If the pool is locked or
+    // unreachable, every reporting host still shows here.
+    function renderOtherHosts() {
+      const poolVisible = !document.getElementById("resources").hidden;
+      const inPool = new Set(poolVisible ? poolNodes().map((node) => node.host) : []);
+      const others = latestHosts.filter((host) => !inPool.has(host?.hostname));
+      fleetNodes.innerHTML = others.map(fleetNodeCard).join("");
+      fleetPanel.hidden = !fleetPoller || (!others.length && !fleetStatus.textContent);
+    }
+
+    resourceGrid.addEventListener("click", (event) => {
+      const summary = event.target.closest("summary[data-machine]");
+      if (!summary) return;
+      // The browser flips <details> itself after this handler.
+      if (summary.parentElement.open) openMachineDetails.delete(summary.dataset.machine);
+      else openMachineDetails.add(summary.dataset.machine);
+    });
+
     function poolNodeCard(node) {
+      const live = latestState.Nodes?.[node.name] || {};
+      const heldState = ["reserved", "draining", "frozen"].find((state) => state === nodeStateText(live));
+      const guest = node.sprite === "vivobook";
+      const machine = escapeHTML(node.name);
       const summary = resourceSummary([node.resource]);
       const reservations = (latestCompute?.workspaces || []).filter((ws) => ws.slot?.node === node.name);
       const metrics = summary.available ? `<div class="node-stat-list">
         ${metric("CPU", `${summary.cpuPercent.toFixed(1)}% used`, `${(100 - summary.cpuPercent).toFixed(1)}%`, summary.cpuPercent)}
         ${metric("Memory", `${formatBytes(summary.memoryUsedBytes)} used`, formatBytes(Math.max(0, summary.memoryTotalBytes - summary.memoryUsedBytes)), summary.memoryPercent)}
         ${metric("Root disk", `${formatBytes(summary.diskUsedBytes)} used`, formatBytes(Math.max(0, summary.diskTotalBytes - summary.diskUsedBytes)), summary.diskPercent)}
-      </div>` : `<p class="muted">${node.planned ? "Guest enrollment pending." : "No host telemetry available."}</p>`;
+      </div>` : guest ? `<p class="muted">${node.planned ? "Guest enrollment pending." : "No guest telemetry available."}</p>` : "";
       return `<article class="pool-node-card">
         <div class="pool-node-head">
           ${poolSprite(node)}
           <div><h3>${escapeHTML(node.label)}</h3><p>${escapeHTML(node.description)}</p>
-            ${pill(node.status, nodeTone(node.status))}</div>
+            ${pill(node.status, nodeTone(node.status))}${heldState ? ` ${statePill(heldState)}` : ""}</div>
         </div>
-        ${metrics}
+        ${guest ? `<div class="backend-reservations"><h4>Compute VM</h4>${metrics}</div>` : metrics}
+        <div data-host-slot="summary" data-machine="${machine}">${hostSummary(node)}</div>
         <div class="backend-reservations"><h4>Managed backends</h4>${backendReservations(node.name)}</div>
         ${node.worker ? `<div class="backend-reservations"><h4>Workspace reservations · ${reservations.length}/${escapeHTML(node.worker.slots)}</h4>
           ${reservations.map((ws) => {
@@ -1708,6 +1785,11 @@
             return `<div class="backend-row"><div><a href="#compute-panel">${escapeHTML(ws.name)}</a><br><span>${escapeHTML(workspaceOwner(ws))}</span></div>${pill(phase.text, phase.tone)}</div>`;
           }).join("") || '<p class="backend-empty">No workspaces reserved.</p>'}
         </div>` : ""}
+        <details class="machine-details"${openMachineDetails.has(node.name) ? " open" : ""}>
+          <summary data-machine="${machine}">Details</summary>
+          <div data-host-slot="details" data-machine="${machine}">${hostDetails(node)}</div>
+          ${networkRows(node)}
+        </details>
       </article>`;
     }
 
@@ -1724,6 +1806,7 @@
 
     function renderResources(animate = false) {
       const focusToggle = document.activeElement?.id === "pool-view-toggle";
+      const focusMachine = resourceGrid.contains(document.activeElement) ? document.activeElement.dataset.machine : undefined;
       const nodes = poolNodes();
       const ready = nodes.filter((node) => node.status === "ready").length;
       const summary = resourceSummary(nodes.map((node) => node.resource));
@@ -1755,6 +1838,9 @@
         renderResources(true);
       });
       if (focusToggle) toggle.focus({ preventScroll: true });
+      if (focusMachine) [...resourceGrid.querySelectorAll("summary[data-machine]")]
+        .find((item) => item.dataset.machine === focusMachine)?.focus({ preventScroll: true });
+      renderOtherHosts();
     }
 
     function markUpdated(value, cached = false) {
@@ -1791,7 +1877,7 @@
       poolDataSections.forEach((section) => { section.hidden = true; });
       lastUpdated.dataset.source = "signed-out";
       lastUpdated.textContent = "Sign in to load pool data.";
-      for (const element of [resourceGrid, nodeList, nodeActions, appsBody, reservationsBody]) element.replaceChildren();
+      for (const element of [resourceGrid, nodeActions, appsBody, reservationsBody]) element.replaceChildren();
     }
 
     function setUnlocked(unlocked) {
@@ -1974,23 +2060,6 @@
         <td>${escapeHTML(node.Provider || "worker")} · Nomad ineligible</td>
         <td>${statePill("reserved")}</td>
       </tr>`).join("") || `<tr><td colspan="4" class="muted">No project workspaces are reserved.</td></tr>`;
-      nodeList.innerHTML = configuredNodes.map((node) => {
-        const live = nodeState[node.Name] || {};
-        const stateText = live.ReservedFor ? "reserved" : live.Draining ? "draining" : live.Frozen ? "frozen" : live.Joined ? "joined" : "configured";
-        return `<div class="node-card">
-          <div>
-            <h3>${escapeHTML(node.Name)}</h3>
-            <div class="node-meta">
-              ${pill(node.Provider || "provider", "plain")}
-              ${pill(node.PublicIP || "no public IP", "plain")}
-              ${pill(node.OverlayIP || "no overlay IP", "plain")}
-              ${live.ReservedFor ? pill(`project: ${live.ReservedFor}`, "warn") : ""}
-            </div>
-          </div>
-          <div>${statePill(stateText)}</div>
-        </div>`;
-      }).join("") || `<div class="empty">No nodes configured.</div>`;
-
       nodeActions.innerHTML = configuredNodes.map((node) => {
         const live = nodeState[node.Name] || {};
         const reserved = Boolean(live.ReservedFor);
@@ -2520,6 +2589,7 @@
     const costGuardPanel = document.getElementById("cost-guard-panel");
     const costGuardList = document.getElementById("cost-guard-list");
     let latestFleetData = null;
+    let latestHosts = [];
     let latestAgentsData = null;
     let fleetPoller;
 
@@ -2533,6 +2603,21 @@
       const now = Number.isFinite(data.now) ? data.now : Date.now() / 1000;
       costGuardList.innerHTML = globalThis.CostGuard.render(data, now);
       costGuardPanel.hidden = false;
+    }
+
+    function canonicalRunners(fleet) {
+      const rename = (items, keys) => Array.isArray(items) ? items.map((item) => {
+        if (!item || typeof item !== "object") return item;
+        const copy = { ...item };
+        for (const key of keys) if (key in copy) copy[key] = canonicalHost(copy[key]);
+        return copy;
+      }) : items;
+      return {
+        ...fleet,
+        runners: rename(fleet?.runners, ["runner"]),
+        live: rename(fleet?.live, ["runner"]),
+        tasks: rename(fleet?.tasks, ["worker_runner", "reviewer_runner"])
+      };
     }
 
     function renderAgentGraph(agentsData, nodesData) {
@@ -2551,7 +2636,7 @@
         kind: "agent-fleets",
         generated_at: genTimes.length ? Math.max(...genTimes) : now,
         fleets: agentsData.snapshots.flatMap((s) =>
-          (Array.isArray(s?.fleets) ? s.fleets.map((f) => ({ ...f, host: s?.hostname })) : [])
+          (Array.isArray(s?.fleets) ? s.fleets.map((f) => ({ ...canonicalRunners(f), host: canonicalHost(s?.hostname) })) : [])
         )
       };
       graphEl.innerHTML = globalThis.AgentGraph.render(merged, nodesData, now);
@@ -2592,40 +2677,58 @@
       return minutes ? `${minutes}m` : `${Math.floor(seconds)}s`;
     }
 
-    function fleetNodeCard(node) {
-      const data = node ?? {};
-      const cores = data.cpu_cores ?? data.cpu_per_core ?? data.cpu?.per_core;
+    function statusRow(label, value) {
+      return `<div class="status-row"><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`;
+    }
+
+    function hostUsage(data) {
       const overall = data.cpu_total ?? data.cpu_percent ?? data.cpu?.percent ?? data.cpu?.overall;
+      return `${data.stale === true ? pill("Stale", "warn") : ""}<dl class="status-list">
+        ${statusRow("Overall CPU", fleetPercent(overall))}
+        ${statusRow("RAM", fleetBytes({ used: data.mem_used, total: data.mem_total }) ?? fleetStorage(data.ram ?? data.memory))}
+        ${statusRow("Disk", fleetBytes({ used: data.disk_used, total: data.disk_total }) ?? fleetStorage(data.disk))}
+      </dl>`;
+    }
+
+    function hostFacts(data) {
+      const cores = data.cpu_cores ?? data.cpu_per_core ?? data.cpu?.per_core;
       const gpu = data.gpu ?? data.gpu_percent;
       const gpus = Array.isArray(gpu) ? gpu : [gpu];
-      const row = (label, value) => `<div class="status-row"><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`;
+      return `<dl class="status-list">
+        ${data.os ? statusRow("OS", data.os) : ""}
+        ${gpus.filter((device) => device != null).map((device) => statusRow(device.name ? `GPU · ${device.name}` : "GPU", fleetPercent(device.percent ?? device.utilization ?? device))).join("")}
+        ${statusRow("Uptime", fleetUptime(data.uptime ?? data.uptime_seconds ?? data.uptimeSeconds))}
+      </dl>
+      <div><h4>CPU by core</h4>
+        ${Array.isArray(cores) && cores.length
+          ? `<ul class="fleet-cores">${cores.map((percent, index) => `<li>${pill(`Core ${index + 1} · ${fleetPercent(percent)}`, "plain")}</li>`).join("")}</ul>`
+          : `<p class="muted">Unavailable</p>`}
+      </div>`;
+    }
+
+    function fleetNodeCard(node) {
+      const data = node ?? {};
       return `<article class="pool-node-card">
-        <div class="pool-node-head"><h3>${escapeHTML(data.hostname || "Unknown host")}</h3>${data.stale === true ? pill("Stale", "warn") : ""}</div>
-        <dl class="status-list">
-          ${data.os ? row("OS", data.os) : ""}
-          ${row("Overall CPU", fleetPercent(overall))}
-          ${gpus.filter((device) => device != null).map((device) => row(device.name ? `GPU · ${device.name}` : "GPU", fleetPercent(device.percent ?? device.utilization ?? device))).join("")}
-          ${row("RAM", fleetBytes({ used: data.mem_used, total: data.mem_total }) ?? fleetStorage(data.ram ?? data.memory))}
-          ${row("Disk", fleetBytes({ used: data.disk_used, total: data.disk_total }) ?? fleetStorage(data.disk))}
-          ${row("Uptime", fleetUptime(data.uptime ?? data.uptime_seconds ?? data.uptimeSeconds))}
-        </dl>
-        <div><h4>CPU by core</h4>
-          ${Array.isArray(cores) && cores.length
-            ? `<ul class="fleet-cores">${cores.map((percent, index) => `<li>${pill(`Core ${index + 1} · ${fleetPercent(percent)}`, "plain")}</li>`).join("")}</ul>`
-            : `<p class="muted">Unavailable</p>`}
-        </div>
+        <div class="pool-node-head"><h3>${escapeHTML(data.hostname || "Unknown host")}</h3></div>
+        ${hostUsage(data)}
+        ${hostFacts(data)}
       </article>`;
+    }
+
+    function showHosts(hosts, status) {
+      latestHosts = hosts;
+      if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
+      updateHostSlots();
+      renderOtherHosts();
     }
 
     function syncFleetPanel(session) {
       if (fleetPoller?.sessionId === session?.id) return;
       fleetPoller?.stop();
       fleetPoller = undefined;
-      fleetPanel.hidden = !session;
-      fleetNodes.replaceChildren();
       latestFleetData = null;
       renderCostGuard(null);
-      fleetStatus.textContent = session ? "Loading metrics…" : "";
+      showHosts([], "");
       if (!session) return;
 
       const controller = new AbortController();
@@ -2644,19 +2747,16 @@
           if (!response.ok) throw new Error("Fleet request failed");
           const data = await response.json();
           if (signal.aborted) return;
-          const nodes = Array.isArray(data) ? data : data?.nodes;
-          if (!Array.isArray(nodes)) throw new Error("Invalid Fleet response");
-          fleetNodes.innerHTML = nodes.map(fleetNodeCard).join("");
-          latestFleetData = Array.isArray(data) ? { nodes, now: Date.now() / 1000 } : data;
+          const reported = Array.isArray(data) ? data : data?.nodes;
+          if (!Array.isArray(reported)) throw new Error("Invalid Fleet response");
+          const nodes = reported.map((node) => node && typeof node === "object" ? { ...node, hostname: canonicalHost(node.hostname) } : node);
+          latestFleetData = Array.isArray(data) ? { nodes, now: Date.now() / 1000 } : { ...data, nodes };
+          showHosts(nodes, nodes.length ? "" : "No nodes reporting metrics.");
           renderCostGuard(latestFleetData);
           if (latestAgentsData) renderAgentGraph(latestAgentsData, latestFleetData);
-          const status = nodes.length ? "" : "No nodes reporting metrics.";
-          if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
         } catch {
           if (signal.aborted) return;
-          fleetNodes.replaceChildren();
-          const status = "Fleet metrics are unavailable.";
-          if (fleetStatus.textContent !== status) fleetStatus.textContent = status;
+          showHosts([], "Machine metrics are unavailable.");
         } finally {
           pending = false;
         }
