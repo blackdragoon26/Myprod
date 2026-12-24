@@ -238,6 +238,12 @@
 
     var onSnapshot = typeof options.onSnapshot === "function" ? options.onSnapshot : null;
 
+    var hostName = typeof opts.hostName === "function" ? opts.hostName : null;
+    function named(snapshot) {
+      if (!hostName || !isObject(snapshot)) return snapshot;
+      return Object.assign({}, snapshot, { hostname: hostName(snapshot.hostname) });
+    }
+
     // The list is redrawn on every poll, so toggles live here, not in the DOM.
     var view = { open: {}, all: {} };
     var latest = null;
@@ -254,7 +260,7 @@
       if (!latest) return;
       var focused = focusedControl();
       list.innerHTML = latest.snapshots.map(function (snapshot) {
-        return render(snapshot, latest.now, view);
+        return render(named(snapshot), latest.now, view);
       }).join("");
       if (!focused) return;
       var controls = list.querySelectorAll("[data-fleet-open], [data-fleet-all]");
@@ -278,7 +284,16 @@
         view.open[control.dataset.fleetOpen] = !control.parentElement.open;
       }
     }
-    if (typeof list.addEventListener === "function") list.addEventListener("click", onClick);
+    // Also covers sections the browser opens itself, such as find-in-page.
+    function onToggle(event) {
+      var control = event.target && event.target.querySelector
+        ? event.target.querySelector("[data-fleet-open]") : null;
+      if (control) view.open[control.dataset.fleetOpen] = event.target.open;
+    }
+    if (typeof list.addEventListener === "function") {
+      list.addEventListener("click", onClick);
+      list.addEventListener("toggle", onToggle, true);
+    }
 
     function notifySnapshot(payload) {
       if (!onSnapshot) return;
@@ -362,7 +377,10 @@
         stopped = true;
         clearTimer();
         latest = null;
-        if (typeof list.removeEventListener === "function") list.removeEventListener("click", onClick);
+        if (typeof list.removeEventListener === "function") {
+          list.removeEventListener("click", onClick);
+          list.removeEventListener("toggle", onToggle, true);
+        }
         if (controller) {
           controller.abort();
           controller = null;
