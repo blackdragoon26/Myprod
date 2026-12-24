@@ -169,7 +169,8 @@ test("the vivobook card keeps the guest VM and the laptop apart", async () => {
   const p = page();
   await p.poll(ALL);
   const card = p.card("cachyos-compute");
-  assert.match(card, /<h4>Compute VM<\/h4>[\s\S]*CPU · 1\.0%[\s\S]*<h4>Laptop<\/h4>[\s\S]*77\.0%/);
+  assert.match(card, /<h4>Whole laptop<\/h4>[\s\S]*CPU · 77\.0%[\s\S]*Memory · 25\.0%[\s\S]*<h4>Compute VM[^<]*<\/h4>[\s\S]*CPU · 1\.0%[\s\S]*Memory · 50\.0%/);
+  assert.match(card, /Laptop details/);
 });
 
 test("details hold uptime, cores and network, and stay open when remembered", async () => {
@@ -263,4 +264,17 @@ test("the graph gets pool names, and an offline leftover does not hide a live ru
 
 test("the page hands the agent list its host names", () => {
   assert.match(html, /hostName: \(name\) => canonicalHost\(name\)/);
+});
+
+test("cores are drawn as rings that stay readable, bounded and safe", () => {
+  const p = page();
+  const facts = (extra) => p.run(`hostFacts(${JSON.stringify(host("x", { cpu_count: 8, arch: "x86_64", ...extra }))})`);
+  const out = facts({ cpu_cores: [12.5, 80, 95, 250, null, '"><img>'] });
+  assert.deepEqual([...out.matchAll(/--core:([^"]*)"/g)].map((m) => m[1]), ["12.5%", "80%", "95%", "100%", "0%", "0%"]);
+  assert.deepEqual([...out.matchAll(/class="core-ring([^"]*)"/g)].map((m) => m[1].trim()), ["", "warn", "bad", "bad", "", ""]);
+  assert.match(out, /sr-only">Core 1 · 12\.5%</);
+  assert.match(out, /sr-only">Core 5 · Unavailable</);
+  assert.ok(!out.includes("<img"));
+  assert.match(out, /8 cores · x86_64/);
+  assert.match(out, /24\.0 GiB/);
 });
