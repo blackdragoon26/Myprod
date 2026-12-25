@@ -102,6 +102,6 @@ time because it is not an authorization or liveness signal.
 
 ## Guard Behavior
 
-The guard protects against resource-risk, not exact cloud billing in v1. It can freeze new placements when local thresholds are crossed, but it does not stop running apps automatically.
+The guard protects against resource-risk, not exact cloud billing in v1. `poolctl guard check` compares disk, memory and load of the machine it runs on with the limits of that node, and prints a warning when one is crossed. It does not freeze the node or stop apps. On a machine that is not a pool node it says that nothing was checked.
 
 Before enabling managed credentials on an existing control plane, verify the installed Traefik token type and effective policy privately. Migrate existing installations to the dedicated discovery policy during a maintenance window and verify service discovery before retiring any old management credential. Applying the PR to Git does not migrate a running proxy.
