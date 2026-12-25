@@ -840,9 +840,9 @@ nodes:
     provider: oracle
     cost_mode: free_tier_primary
     placement: preferred
-    public_ip: 140.245.5.201
+    public_ip:
     ssh_user: ubuntu
-    ssh_key: ~/.ssh/keys/openclaw-oracle.key
+    ssh_key:
     overlay_ip: 10.44.0.1
     guard:
       enabled: true

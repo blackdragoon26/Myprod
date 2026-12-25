@@ -55,7 +55,7 @@ Verify all of the following:
 4. The declared container port is correct.
 5. The health path is unauthenticated and returns HTTP 2xx.
 6. Either managed Netlify DNS is configured on Oracle, or the externally
-   managed hostname already resolves to `140.245.5.201`.
+   managed hostname already resolves to `ORACLE_PUBLIC_IP`.
 7. The target node is joined, eligible, not draining, and not reserved.
 8. Resource Utilization shows enough CPU, memory, and disk headroom.
 

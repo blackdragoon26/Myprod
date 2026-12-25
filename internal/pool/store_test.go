@@ -316,9 +316,9 @@ func TestRenderControlPlane(t *testing.T) {
 		Nodes: []Node{{
 			Name:      "oracle-main",
 			Role:      "control-plane",
-			PublicIP:  "140.245.5.201",
+			PublicIP:  "198.51.100.10",
 			SSHUser:   "ubuntu",
-			SSHKey:    "~/.ssh/keys/openclaw-oracle.key",
+			SSHKey:    "~/.ssh/keys/control-plane.key",
 			OverlayIP: "10.44.0.1",
 		}},
 	})
@@ -553,8 +553,8 @@ func TestAddAppRejectsUnsafeAndDuplicateConfiguration(t *testing.T) {
 
 func TestRenderWorkerJoin(t *testing.T) {
 	files, err := RenderWorkerJoin(
-		Node{Name: "oracle-main", PublicIP: "140.245.5.201", OverlayIP: "10.44.0.1"},
-		Node{Name: "do-worker-1", PublicIP: "188.166.182.174", OverlayIP: "10.44.0.2"},
+		Node{Name: "oracle-main", PublicIP: "198.51.100.10", OverlayIP: "10.44.0.1"},
+		Node{Name: "do-worker-1", PublicIP: "198.51.100.20", OverlayIP: "10.44.0.2"},
 		"control-public-key",
 	)
 	if err != nil {
@@ -572,7 +572,7 @@ func TestRenderWorkerJoin(t *testing.T) {
 			client = file.Content
 		}
 	}
-	if !strings.Contains(bootstrap, `CONTROL_PUBLIC_IP="140.245.5.201"`) {
+	if !strings.Contains(bootstrap, `CONTROL_PUBLIC_IP="198.51.100.10"`) {
 		t.Fatal("worker bootstrap should point WireGuard at the control-plane public IP")
 	}
 	if !strings.Contains(bootstrap, "ListenPort = 51820") {

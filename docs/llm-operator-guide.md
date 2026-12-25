@@ -6,12 +6,16 @@ production boundaries that must not be inferred from old chat history.
 
 ## Canonical Production Surfaces
 
+Names in capitals such as `ORACLE_PUBLIC_IP` stand for real values that are not
+committed. Read them from `.poolctl/config.yaml` on the operator machine, or ask
+the operator.
+
 - Dashboard: <https://control.sankalpjha.dev/>
 - Public agent base: <https://api.sankalpjha.dev/__poolctl/api>
 - Repository: <https://github.com/blackdragoon26/Myprod>
-- Oracle control plane: `ubuntu@140.245.5.201`
+- Oracle control plane: `ubuntu@ORACLE_PUBLIC_IP`
 - Oracle architecture: Linux ARM64 (`GOOS=linux`, `GOARCH=arm64`)
-- Oracle worker: `oracle-worker-1`, `ubuntu@140.245.228.146`, overlay
+- Oracle worker: `oracle-worker-1`, `ubuntu@WORKER_PUBLIC_IP`, overlay
   `10.44.0.3`, Linux ARM64
 - Current pool: two Oracle nodes; no DigitalOcean worker is registered
 

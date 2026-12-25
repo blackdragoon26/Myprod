@@ -66,7 +66,7 @@ The default `sample-api` uses `traefik/whoami` so the first deployment can prove
 curl https://api.sankalpjha.dev/
 ```
 
-If that curl times out while `poolctl control-plane status` shows Nomad/Traefik active and the job is healthy, verify `api.sankalpjha.dev` still points to `140.245.5.201`, then inspect the Oracle VCN security list or NSG attached to the instance. If the error is immediate `Connection refused` while Traefik is listening on `*:80` or `*:443`, inspect Oracle's host `iptables` INPUT chain; some images reject public traffic before UFW's allow rules run. The generated bootstrap now inserts persistent `poolctl-ingress-http` and `poolctl-ingress-https` rules ahead of that reject.
+If that curl times out while `poolctl control-plane status` shows Nomad/Traefik active and the job is healthy, verify `api.sankalpjha.dev` still points to `ORACLE_PUBLIC_IP`, then inspect the Oracle VCN security list or NSG attached to the instance. If the error is immediate `Connection refused` while Traefik is listening on `*:80` or `*:443`, inspect Oracle's host `iptables` INPUT chain; some images reject public traffic before UFW's allow rules run. The generated bootstrap now inserts persistent `poolctl-ingress-http` and `poolctl-ingress-https` rules ahead of that reject.
 
 To include the guard binary in the Oracle bootstrap bundle:
 
@@ -180,14 +180,13 @@ and synchronized to the Oracle agent store.
 
 ## Current Oracle Target
 
-The default sample config is prefilled for the first Oracle control-plane VM:
+`poolctl init` writes a sample config for the Oracle control-plane VM. Set `public_ip` and `ssh_key` in `.poolctl/config.yaml` first; both are left empty because this repository is public. The VM looks like this:
 
 ```txt
 user: ubuntu
-public IP: 140.245.5.201
-private OCI IP: 10.0.0.237
+public IP: set in .poolctl/config.yaml
 overlay IP: 10.44.0.1
-ssh key: ~/.ssh/keys/openclaw-oracle.key
+ssh key: set in .poolctl/config.yaml
 OS: Ubuntu 22.04.5 LTS aarch64
 disk: ~193 GB
 memory: ~24 GB

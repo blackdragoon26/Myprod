@@ -37,7 +37,7 @@ is currently no reserved project worker. `splidt-showcase` is a managed app on
 `oracle-worker-1`, not permission to modify that host for project work.
 
 - Project installation is allowed only on the worker named by the reservation.
-- Never run project installers on `oracle-main` (`140.245.5.201`).
+- Never run project installers on `oracle-main` (`ORACLE_PUBLIC_IP`).
 - Never release or unfreeze a reservation just to make an installation work.
 - Preserve SSH, WireGuard, Nomad, Docker, host routing, and provider firewall
   access unless the user explicitly approves rebuilding the worker.

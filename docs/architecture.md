@@ -19,9 +19,8 @@ Nomad allocation on Oracle or worker VPS
 For the first real target, Oracle is:
 
 ```txt
-public IP: 140.245.5.201
+public IP: ORACLE_PUBLIC_IP
 ssh user: ubuntu
-OCI private IP: 10.0.0.237
 WireGuard overlay IP: 10.44.0.1
 ```
 

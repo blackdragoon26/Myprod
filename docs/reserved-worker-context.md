@@ -18,7 +18,7 @@ After an explicit reservation, connect only to the worker named by current pool
 state. For the present Oracle worker:
 
 ```sh
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.228.146
+ssh -i /absolute/path/to/worker.key ubuntu@WORKER_PUBLIC_IP
 ```
 
 Then run:
