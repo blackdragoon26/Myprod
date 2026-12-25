@@ -60,6 +60,7 @@ type nomadJobStatus struct {
 		EvalID           string `json:"EvalID"`
 		DeploymentID     string `json:"DeploymentID"`
 		JobID            string `json:"JobID"`
+		JobVersion       uint64 `json:"JobVersion"`
 		NodeName         string `json:"NodeName"`
 		ClientStatus     string `json:"ClientStatus"`
 		DesiredStatus    string `json:"DesiredStatus"`
@@ -67,6 +68,17 @@ type nomadJobStatus struct {
 			Healthy bool `json:"Healthy"`
 		} `json:"DeploymentStatus"`
 	} `json:"Allocations"`
+	Evaluations []struct {
+		ID                string                     `json:"ID"`
+		Status            string                     `json:"Status"`
+		BlockedEval       string                     `json:"BlockedEval"`
+		FailedTGAllocs    map[string]json.RawMessage `json:"FailedTGAllocs"`
+		QueuedAllocations map[string]int             `json:"QueuedAllocations"`
+	} `json:"Evaluations"`
+	LatestDeployment *struct {
+		JobVersion uint64 `json:"JobVersion"`
+		Status     string `json:"Status"`
+	} `json:"LatestDeployment"`
 }
 
 type response struct {
@@ -1085,9 +1097,55 @@ func deploymentVerified(raw []byte, jobName, expectedNode, evalID string) (bool,
 		}
 	}
 	if seen == 0 {
+		for _, status := range statuses {
+			if status.unchangedAndRunning(jobName, expectedNode, evalID) {
+				return true, "", nil
+			}
+		}
 		return false, fmt.Sprintf("no allocations were reported for evaluation %s", evalID), nil
 	}
 	return false, fmt.Sprintf("%d allocation(s) exist but none are healthy and running on %s", seen, expectedNode), nil
+}
+
+// unchangedAndRunning reports whether an evaluation finished without placing
+// anything because the submitted job was already running as is. Nomad then
+// creates no allocation for the evaluation, so the current one is checked.
+func (status nomadJobStatus) unchangedAndRunning(jobName, expectedNode, evalID string) bool {
+	finished := false
+	for _, eval := range status.Evaluations {
+		if eval.ID != evalID || eval.Status != "complete" || eval.BlockedEval != "" || len(eval.FailedTGAllocs) != 0 {
+			continue
+		}
+		finished = true
+		for _, queued := range eval.QueuedAllocations {
+			finished = finished && queued == 0
+		}
+	}
+	if !finished {
+		return false
+	}
+	var version uint64
+	deployed := false
+	if status.LatestDeployment != nil {
+		version = status.LatestDeployment.JobVersion
+		deployed = status.LatestDeployment.Status == "successful"
+	}
+	for _, allocation := range status.Allocations {
+		if allocation.JobID == jobName {
+			version = max(version, allocation.JobVersion)
+		}
+	}
+	for _, allocation := range status.Allocations {
+		if allocation.JobID != jobName || allocation.JobVersion != version || (expectedNode != "" && allocation.NodeName != expectedNode) || allocation.DesiredStatus != "run" || allocation.ClientStatus != "running" {
+			continue
+		}
+		// Nomad tracks health only during a deployment. An allocation that was
+		// replaced after a successful one has no health to read.
+		if allocation.DeploymentStatus == nil && deployed || allocation.DeploymentStatus != nil && allocation.DeploymentStatus.Healthy {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *server) listNomadNodes(ctx context.Context) ([]nomadNode, error) {
