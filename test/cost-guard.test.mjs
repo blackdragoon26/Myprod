@@ -225,3 +225,29 @@ test("a disk within the free size is a plain fact, and labels use the page's col
   const css = load().render(snap(1), NOW).match(/<style[\s\S]*?<\/style>/)[0];
   for (const name of [...css.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1])) assert.ok(pageHTML.includes(`${name}:`), `${name} is not defined by the page`);
 });
+
+test("leaves out the counters of a host that last reported in an earlier month", () => {
+  const dec2 = Date.UTC(2026, 11, 2, 12) / 1000;
+  const host = (hostname, month, hours, last_seen) => ({
+    hostname, last_seen,
+    cost_guard: { month, ocpu_count: 2, ram_gb: 12, disk_gb: 50, uptime_hours_month: hours,
+      egress_bytes_month: 1 * TB, month_spend: month === "2026-11" ? 5 : 0 },
+  });
+  const live = host("a", "2026-12", 36, dec2 - 2);
+  const offline = host("b", "2026-11", 720, dec2 - 3 * 86400);
+  const options = { accounts: [{ name: "acct", region: "r", hosts: ["a", "b"] }] };
+  for (const nodes of [[live, offline], [offline, live]]) {
+    const html = load().render({ now: dec2, nodes }, dec2, options);
+    clean(html);
+    const t = text(html);
+    assert.match(t, /· 2026-12/, t);
+    assert.match(t, /\b72 \/ 3,000 OCPU-h/, t);
+    assert.match(t, /\b432 \/ 18,000 GB-h/, t);
+    assert.ok(!html.includes('data-metric="spend"'), "last month's bill must not show as this month's");
+    assert.match(t, /Not counted, last report is from an earlier month: b \(2026-11\)/, t);
+    assert.ok(html.includes('data-alert="stale-warning"'), html);
+  }
+  const both = load().render({ now: dec2, nodes: [live, host("b", "2026-12", 36, dec2 - 2)] }, dec2, options);
+  assert.match(text(both), /\b144 \/ 3,000 OCPU-h/);
+  assert.ok(!both.includes("data-old-month"), both);
+});

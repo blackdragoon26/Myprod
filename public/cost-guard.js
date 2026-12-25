@@ -190,6 +190,10 @@
     };
   }
 
+  function isMonth(value) {
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+  }
+
   function formatYearMonth(cal) {
     var m = cal.monthIndex + 1;
     return cal.year + "-" + (m < 10 ? "0" + m : String(m));
@@ -317,26 +321,36 @@
     var hostnames = [];
     var ifaces = [];
     var rawMonth = "";
+    var oldHosts = [];
+
+    // Counters start again each month. The card shows the newest month reported.
+    for (var n = 0; n < metrics.length; n++) {
+      if (isMonth(metrics[n].month) && metrics[n].month > rawMonth) rawMonth = metrics[n].month;
+    }
 
     for (var i = 0; i < metrics.length; i++) {
       var m = metrics[i];
-      if (m.hasUptimeCounter) hasUptimeCounters = true;
-      if (m.hasEgressCounter) hasEgressCounters = true;
       totalOcpu += m.ocpu;
       totalRamGb += m.ramGb;
       totalDiskGb += m.diskGb;
-      totalOcpuHours += m.ocpuHours;
-      totalGbHours += m.gbHours;
-      totalEgressBytes += m.egressBytes;
-      if (m.monthSpend !== null) {
-        totalSpend += m.monthSpend;
-        hasSpend = true;
+      if (isMonth(m.month) && m.month !== rawMonth) {
+        // The host has been offline since then, so its counters are not this month's.
+        oldHosts.push(m.hostname + " (" + m.month + ")");
+      } else {
+        if (m.hasUptimeCounter) hasUptimeCounters = true;
+        if (m.hasEgressCounter) hasEgressCounters = true;
+        totalOcpuHours += m.ocpuHours;
+        totalGbHours += m.gbHours;
+        totalEgressBytes += m.egressBytes;
+        if (m.monthSpend !== null) {
+          totalSpend += m.monthSpend;
+          hasSpend = true;
+        }
       }
       if (m.freeLimitsChanged) freeLimitsChanged = true;
       if (m.stale) anyStale = true;
       hostnames.push(m.hostname);
       if (m.iface && ifaces.indexOf(m.iface) < 0) ifaces.push(m.iface);
-      if (!rawMonth && m.month) rawMonth = m.month;
     }
 
     var cal = resolveCalendarMonth(rawMonth, nowSec);
@@ -519,6 +533,11 @@
       bannerHtml += '<p class="cost-alert-banner" role="alert">' +
         "<strong>Warning:</strong> Oracle Always Free tier limits have changed. " +
         "Review OCI account limits and billing immediately.</p>";
+    }
+
+    if (oldHosts.length > 0) {
+      bannerHtml += '<p class="muted" data-old-month>Not counted, last report is from an earlier month: ' +
+        escapeHTML(oldHosts.join(", ")) + "</p>";
     }
 
     var spendRowHtml = "";
