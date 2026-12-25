@@ -208,6 +208,13 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	authed, csrf := s.auth(r)
 	if !authed {
+		if wantsJSON(r) {
+			// fetch would follow a redirect and show the login page as command output.
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusUnauthorized)
+			writeActionJSON(w, "", "you are signed out, so nothing was run; reload the page and sign in again")
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
