@@ -68,6 +68,8 @@ curl https://api.sankalpjha.dev/
 
 If that curl times out while `poolctl control-plane status` shows Nomad/Traefik active and the job is healthy, verify `api.sankalpjha.dev` still points to `140.245.5.201`, then inspect the Oracle VCN security list or NSG attached to the instance. If the error is immediate `Connection refused` while Traefik is listening on `*:80` or `*:443`, inspect Oracle's host `iptables` INPUT chain; some images reject public traffic before UFW's allow rules run. The generated bootstrap now inserts persistent `poolctl-ingress-http` and `poolctl-ingress-https` rules ahead of that reject.
 
+`guard check` measures the machine it runs on, so run it on a node. The bootstrap installs a timer for it on Oracle; read its results with `journalctl -u poolctl-guard`.
+
 To include the guard binary in the Oracle bootstrap bundle:
 
 ```sh

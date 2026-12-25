@@ -319,21 +319,25 @@ func guard(store pool.Store, args []string) error {
 		return errors.New("usage: poolctl guard check")
 	}
 
-	cfg, state, err := store.Load()
+	cfg, _, err := store.Load()
 	if err != nil {
 		return err
 	}
-	result := pool.CheckGuard(cfg, state)
-	if len(result.Warnings) == 0 {
-		fmt.Println("guard: ok")
+	result, err := pool.CheckGuard(cfg)
+	if err != nil {
+		return err
+	}
+	if result.Node == "" {
+		fmt.Println("guard: not checked: this machine is not a node with an enabled guard; run it on the node itself")
 		return nil
 	}
-	fmt.Println("guard warnings:")
+	if len(result.Warnings) == 0 {
+		fmt.Printf("guard: ok: %s: %s\n", result.Node, strings.Join(result.Readings, ", "))
+		return nil
+	}
+	fmt.Printf("guard warnings on %s:\n", result.Node)
 	for _, warning := range result.Warnings {
 		fmt.Printf("- %s\n", warning)
 	}
-	if len(result.FrozenNodes) > 0 {
-		fmt.Printf("frozen: %s\n", strings.Join(result.FrozenNodes, ", "))
-	}
-	return store.SaveState(state)
+	return nil
 }
