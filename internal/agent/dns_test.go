@@ -27,7 +27,7 @@ func TestNetlifyDNSEnsureACreatesAndVerifiesRecord(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload["type"] != "A" || payload["hostname"] != "splidt-api.sankalpjha.dev" || payload["value"] != "140.245.5.201" {
+			if payload["type"] != "A" || payload["hostname"] != "splidt-api.sankalpjha.dev" || payload["value"] != "198.51.100.10" {
 				t.Fatalf("unexpected record payload %#v", payload)
 			}
 			created = true
@@ -40,10 +40,10 @@ func TestNetlifyDNSEnsureACreatesAndVerifiesRecord(t *testing.T) {
 	defer api.Close()
 
 	dns := &netlifyDNS{
-		token: "test-netlify-token", zone: "sankalpjha.dev", targetIPv4: "140.245.5.201",
+		token: "test-netlify-token", zone: "sankalpjha.dev", targetIPv4: "198.51.100.10",
 		client: api.Client(), apiBase: api.URL,
 		lookupHost: func(context.Context, string) ([]string, error) {
-			return []string{"140.245.5.201"}, nil
+			return []string{"198.51.100.10"}, nil
 		},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -64,7 +64,7 @@ func TestNetlifyDNSEnsureAIsIdempotentAndRejectsConflict(t *testing.T) {
 		wantStatus string
 		wantError  bool
 	}{
-		{name: "existing target", record: netlifyRecord{Hostname: "api.sankalpjha.dev", Type: "A", Value: "140.245.5.201"}, wantStatus: "ready"},
+		{name: "existing target", record: netlifyRecord{Hostname: "api.sankalpjha.dev", Type: "A", Value: "198.51.100.10"}, wantStatus: "ready"},
 		{name: "conflicting target", record: netlifyRecord{Hostname: "api.sankalpjha.dev", Type: "A", Value: "203.0.113.8"}, wantStatus: "conflict", wantError: true},
 		{name: "conflicting cname", record: netlifyRecord{Hostname: "api.sankalpjha.dev", Type: "CNAME", Value: "elsewhere.example.com"}, wantStatus: "conflict", wantError: true},
 	} {
@@ -84,9 +84,9 @@ func TestNetlifyDNSEnsureAIsIdempotentAndRejectsConflict(t *testing.T) {
 			}))
 			defer api.Close()
 			dns := &netlifyDNS{
-				token: "token", zone: "sankalpjha.dev", targetIPv4: "140.245.5.201",
+				token: "token", zone: "sankalpjha.dev", targetIPv4: "198.51.100.10",
 				client: api.Client(), apiBase: api.URL,
-				lookupHost: func(context.Context, string) ([]string, error) { return []string{"140.245.5.201"}, nil },
+				lookupHost: func(context.Context, string) ([]string, error) { return []string{"198.51.100.10"}, nil },
 			}
 			result, err := dns.EnsureA(context.Background(), "api.sankalpjha.dev")
 			if (err != nil) != test.wantError || result.Status != test.wantStatus {
@@ -102,7 +102,7 @@ func TestNetlifyDNSEnsureARequiresConfigurationAndManagedZone(t *testing.T) {
 	if err == nil || result.Status != "unconfigured" {
 		t.Fatalf("result=%#v err=%v", result, err)
 	}
-	dns = &netlifyDNS{token: "token", zone: "sankalpjha.dev", targetIPv4: "140.245.5.201", client: http.DefaultClient}
+	dns = &netlifyDNS{token: "token", zone: "sankalpjha.dev", targetIPv4: "198.51.100.10", client: http.DefaultClient}
 	result, err = dns.EnsureA(context.Background(), "api.example.com")
 	if err == nil || result.Status != "error" || !strings.Contains(err.Error(), "outside managed zone") {
 		t.Fatalf("result=%#v err=%v", result, err)
@@ -111,12 +111,12 @@ func TestNetlifyDNSEnsureARequiresConfigurationAndManagedZone(t *testing.T) {
 
 func TestNetlifyDNSUsesPublicResolverWhenHostResolverIsStale(t *testing.T) {
 	dns := &netlifyDNS{
-		targetIPv4: "140.245.5.201",
+		targetIPv4: "198.51.100.10",
 		lookupHost: func(context.Context, string) ([]string, error) {
 			return nil, errors.New("host resolver cached NXDOMAIN")
 		},
 		lookupPublic: func(context.Context, string) ([]string, error) {
-			return []string{"140.245.5.201"}, nil
+			return []string{"198.51.100.10"}, nil
 		},
 	}
 	if !dns.waitForResolution(context.Background(), "splidt-api.sankalpjha.dev") {

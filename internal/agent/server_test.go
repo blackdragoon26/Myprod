@@ -469,7 +469,7 @@ type fakeDNS struct {
 }
 
 func (d *fakeDNS) Capability() dnsCapability {
-	return dnsCapability{Provider: "netlify", Zone: "sankalpjha.dev", TargetIPv4: "140.245.5.201", Configured: true}
+	return dnsCapability{Provider: "netlify", Zone: "sankalpjha.dev", TargetIPv4: "198.51.100.10", Configured: true}
 }
 
 func (d *fakeDNS) EnsureA(_ context.Context, hostname string) (dnsResult, error) {
@@ -479,7 +479,7 @@ func (d *fakeDNS) EnsureA(_ context.Context, hostname string) (dnsResult, error)
 
 func TestRegisterAppAutomaticallyEnsuresManagedDNS(t *testing.T) {
 	store := testStore(t)
-	dns := &fakeDNS{result: dnsResult{Status: "ready", Message: "A record resolves to 140.245.5.201"}}
+	dns := &fakeDNS{result: dnsResult{Status: "ready", Message: "A record resolves to 198.51.100.10"}}
 	s := &server{store: store, token: "test-token", dns: dns, runNomad: func(context.Context, ...string) (string, error) {
 		t.Fatal("registration must not call Nomad")
 		return "", nil
@@ -535,7 +535,7 @@ func TestDeployWithReadyManagedDNSPreservesDNSState(t *testing.T) {
 	if err := store.AddApp(app); err != nil {
 		t.Fatal(err)
 	}
-	dns := &fakeDNS{result: dnsResult{Status: "ready", Message: "A record resolves to 140.245.5.201"}}
+	dns := &fakeDNS{result: dnsResult{Status: "ready", Message: "A record resolves to 198.51.100.10"}}
 	runner := func(_ context.Context, args ...string) (string, error) {
 		if strings.Join(args, " ") == "job status -json dns-api" {
 			return `[{"Allocations":[{"ID":"alloc-1","EvalID":"eval-new","JobID":"dns-api","NodeName":"do-worker-1","ClientStatus":"running","DesiredStatus":"run","DeploymentStatus":{"Healthy":true}}]}]`, nil

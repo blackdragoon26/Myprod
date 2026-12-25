@@ -141,4 +141,4 @@ reports `aarch64` and build revision
 `48cfecc5cdd7963fc63ad62e53533f106cc355e0`. DNS remains operator-controlled,
 but Myprod can create and verify the Netlify A record during registration. The
 backend hostname is `splidt-api.sankalpjha.dev`, pointing to Oracle ingress
-`140.245.5.201`.
+`ORACLE_PUBLIC_IP`.

@@ -1,14 +1,17 @@
 # Oracle Control Plane Notes
 
+Names in capitals such as `ORACLE_PUBLIC_IP` stand for real values that are not
+committed. Read them from `.poolctl/config.yaml` on the operator machine, or ask
+the operator.
+
 This is the first real machine for the pool:
 
 ```txt
-ubuntu@140.245.5.201
+ubuntu@ORACLE_PUBLIC_IP
 Ubuntu 22.04.5 LTS
 aarch64 / Oracle kernel
 ~193 GB root disk
 ~24 GB RAM
-OCI private IP: 10.0.0.237
 ```
 
 ## V1 Approach
@@ -45,8 +48,8 @@ go run ./cmd/poolctl bootstrap-control-plane --apply
 Or run the equivalent manual commands:
 
 ```sh
-scp -i ~/.ssh/keys/openclaw-oracle.key -r work/rendered ubuntu@140.245.5.201:~/poolctl-rendered
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201 'cd ~/poolctl-rendered && ./bootstrap-control-plane.sh'
+scp -i /absolute/path/to/oracle.key -r work/rendered ubuntu@ORACLE_PUBLIC_IP:~/poolctl-rendered
+ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP 'cd ~/poolctl-rendered && ./bootstrap-control-plane.sh'
 ```
 
 ## What The Generated Files Mean
@@ -92,7 +95,7 @@ poolctl-wireguard      udp/51820
 To inspect the host chain manually:
 
 ```sh
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201 \
+ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP \
   "sudo iptables -L INPUT -n -v --line-numbers | sed -n '1,12p'"
 ```
 

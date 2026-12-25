@@ -12,7 +12,7 @@ calls Netlify and stores only sanitized status in the pool state.
 2. SSH to Oracle:
 
    ```sh
-   ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201
+   ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP
    ```
 
 3. Open the root-readable agent environment with an editor. `sudoedit` avoids
@@ -27,7 +27,7 @@ calls Netlify and stores only sanitized status in the pool state.
    ```txt
    NETLIFY_AUTH_TOKEN=<paste the dedicated Netlify token here>
    MYPROD_DNS_ZONE=sankalpjha.dev
-   MYPROD_INGRESS_IPV4=140.245.5.201
+   MYPROD_INGRESS_IPV4=ORACLE_PUBLIC_IP
    ```
 
 5. Save, then enforce permissions and restart only the agent:
@@ -41,7 +41,7 @@ calls Netlify and stores only sanitized status in the pool state.
 
 6. Unlock the hosted dashboard and refresh. **Add application** should show
    that Netlify DNS is configured for `sankalpjha.dev` and targets
-   `140.245.5.201`.
+   `ORACLE_PUBLIC_IP`.
 
 Do not paste the token into chat, browser forms, application fields, Git, or
 command output. Do not run a command that prints `/etc/poolctl-agent.env`.
@@ -54,7 +54,7 @@ command output. Do not run a command that prints `/etc/poolctl-agent.env`.
 3. Select **Register application** and accept the DNS-specific confirmation.
 4. Myprod finds the Netlify zone and lists records for the exact hostname.
 5. If no conflicting record exists, it creates an A record with a 300-second
-   TTL pointing to `140.245.5.201`.
+   TTL pointing to `ORACLE_PUBLIC_IP`.
 6. The agent checks resolution through both Oracle's host resolver and an
    independent public resolver. The app shows `ready` when either observes the
    exact configured ingress IP, or `pending` while propagation is incomplete.
@@ -91,7 +91,7 @@ After configuration or an agent deployment:
    dig +short A splidt-api.sankalpjha.dev
    ```
 
-5. Expect `140.245.5.201` before deploying.
+5. Expect `ORACLE_PUBLIC_IP` before deploying.
 
 ## Credential Rotation Or Removal
 

@@ -19,9 +19,13 @@ to Vercel.
 
 ## Sources Of Truth
 
+Names in capitals such as `ORACLE_PUBLIC_IP` stand for real values that are not
+committed. Read them from `.poolctl/config.yaml` on the operator machine, or ask
+the operator.
+
 - Repository: <https://github.com/blackdragoon26/Myprod>
 - Production dashboard: <https://control.sankalpjha.dev/>
-- Oracle control plane: `ubuntu@140.245.5.201`, overlay `10.44.0.1`
+- Oracle control plane: `ubuntu@ORACLE_PUBLIC_IP`, overlay `10.44.0.1`
 - Worker guide: [`digitalocean-worker.md`](digitalocean-worker.md)
 - Local state: `.poolctl/config.yaml` and `.poolctl/state.yaml` (not committed)
 
@@ -53,10 +57,10 @@ Capture Oracle's current copies before making changes:
 
 ```sh
 mkdir -p work/oracle-agent-before-join
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201 \
+ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP \
   'sudo cat /opt/poolctl/.poolctl/config.yaml' \
   > work/oracle-agent-before-join/config.yaml
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201 \
+ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP \
   'sudo cat /opt/poolctl/.poolctl/state.yaml' \
   > work/oracle-agent-before-join/state.yaml
 diff -u .poolctl/config.yaml work/oracle-agent-before-join/config.yaml || true
@@ -102,7 +106,7 @@ Worker inbound rules:
 
 ```txt
 22/tcp     operator's current public IPv4/32
-51820/udp  Oracle public IPv4 140.245.5.201/32
+51820/udp  Oracle public IPv4 ORACLE_PUBLIC_IP/32
 ```
 
 Allow outbound traffic. Do not open worker ports `80`, `443`, `4646`, `4647`,
@@ -201,11 +205,11 @@ copy the merged files to Oracle, install them with restrictive permissions, and
 restart only the poolctl agent:
 
 ```sh
-scp -i ~/.ssh/keys/openclaw-oracle.key \
+scp -i /absolute/path/to/oracle.key \
   .poolctl/config.yaml .poolctl/state.yaml \
-  ubuntu@140.245.5.201:/tmp/
+  ubuntu@ORACLE_PUBLIC_IP:/tmp/
 
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201 \
+ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP \
   'sudo install -o root -g root -m 0600 /tmp/config.yaml /opt/poolctl/.poolctl/config.yaml &&
    sudo install -o root -g root -m 0600 /tmp/state.yaml /opt/poolctl/.poolctl/state.yaml &&
    sudo systemctl restart poolctl-agent &&
@@ -228,7 +232,7 @@ Preflight requirements:
 - make the service listen on `0.0.0.0` and record its container port;
 - expose an unauthenticated health endpoint that returns HTTP 2xx;
 - either configure Netlify automation on Oracle or point the chosen application
-  hostname to Oracle public IP `140.245.5.201` externally;
+  hostname to Oracle public IP `ORACLE_PUBLIC_IP` externally;
 - choose an exact target node with enough available CPU, memory, and disk;
 - verify the target is joined, eligible, not draining, and not reserved.
 
@@ -363,7 +367,7 @@ From the hosted dashboard:
 The reservation is now the infrastructure boundary. Continue the project work by SSHing directly to the reserved worker and installing inside that machine. Myprod will not schedule shared Nomad workloads there while the reservation remains active:
 
 ```sh
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.228.146
+ssh -i /absolute/path/to/worker.key ubuntu@WORKER_PUBLIC_IP
 ```
 
 Do not run project installation commands on `oracle-main`; it remains the shared control plane and ingress host.
@@ -388,7 +392,7 @@ Also monitor free disk space and memory during large builds. A reservation preve
 Verify independently on Oracle:
 
 ```sh
-ssh -i ~/.ssh/keys/openclaw-oracle.key ubuntu@140.245.5.201 \
+ssh -i /absolute/path/to/oracle.key ubuntu@ORACLE_PUBLIC_IP \
   'token="$(sudo awk "NF {print; exit}" /var/lib/poolctl/nomad-acl/bootstrap.token)"; \
    sudo env NOMAD_ADDR=https://10.44.0.1:4646 \
      NOMAD_CACERT=/etc/nomad.d/tls/nomad-agent-ca.pem \
