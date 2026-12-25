@@ -609,8 +609,8 @@ func TestReserveReleaseAndUnfreezeNode(t *testing.T) {
 		if strings.Join(args, " ") == "node status -json" {
 			return nodeListJSON(t), nil
 		}
-		if strings.Join(args, " ") == "node status -json worker-id" {
-			return `{"ID":"worker-id","Name":"do-worker-1","Allocations":[]}`, nil
+		if strings.Join(args, " ") == "operator api /v1/node/worker-id/allocations" {
+			return `[]`, nil
 		}
 		return "Nomad accepted command.\n", nil
 	}
@@ -663,7 +663,10 @@ func TestReserveRejectsActiveAllocations(t *testing.T) {
 		case "node status -json":
 			return nodeListJSON(t), nil
 		case "node status -json worker-id":
-			return `{"ID":"worker-id","Name":"do-worker-1","Allocations":[{"ID":"alloc-12345678","JobID":"busy-api","ClientStatus":"running","DesiredStatus":"run"}]}`, nil
+			// Real Nomad has no Allocations field here.
+			return `{"ID":"worker-id","Name":"do-worker-1"}`, nil
+		case "operator api /v1/node/worker-id/allocations":
+			return `[{"ID":"alloc-12345678","JobID":"busy-api","ClientStatus":"running","DesiredStatus":"run"}]`, nil
 		default:
 			eligibilityChanged = true
 			return "", nil

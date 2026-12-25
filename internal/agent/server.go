@@ -46,12 +46,6 @@ type nomadNode struct {
 	Status                string `json:"Status"`
 	SchedulingEligibility string `json:"SchedulingEligibility"`
 	Drain                 bool   `json:"Drain"`
-	Allocations           []struct {
-		ID            string `json:"ID"`
-		JobID         string `json:"JobID"`
-		ClientStatus  string `json:"ClientStatus"`
-		DesiredStatus string `json:"DesiredStatus"`
-	} `json:"Allocations"`
 }
 
 type nomadJobStatus struct {
@@ -1115,20 +1109,33 @@ func (s *server) findNomadNode(ctx context.Context, name string) (nomadNode, err
 	return nomadNode{}, fmt.Errorf("Nomad node %q is not registered", name)
 }
 
+// activeAllocations lists what still runs on a node. "nomad node status -json"
+// has no allocations in it, so this asks the API directly.
 func (s *server) activeAllocations(ctx context.Context, nodeID string) ([]string, error) {
-	out, err := s.nomad(ctx, "node", "status", "-json", nodeID)
+	out, err := s.nomad(ctx, "operator", "api", "/v1/node/"+nodeID+"/allocations")
 	if err != nil {
 		return nil, fmt.Errorf("read Nomad node allocations: %w: %s", err, strings.TrimSpace(out))
 	}
-	var node nomadNode
-	if err := json.Unmarshal([]byte(out), &node); err != nil {
+	var allocations []struct {
+		ID           string `json:"ID"`
+		JobID        string `json:"JobID"`
+		ClientStatus string `json:"ClientStatus"`
+	}
+	// An idle node answers []. Anything that is not a list must not pass as idle.
+	if err := json.Unmarshal([]byte(out), &allocations); err != nil {
 		return nil, fmt.Errorf("parse Nomad node allocations: %w", err)
 	}
+	if allocations == nil {
+		return nil, errors.New("Nomad did not return an allocation list for the node")
+	}
 	var active []string
-	for _, allocation := range node.Allocations {
-		if allocation.DesiredStatus == "run" && allocation.ClientStatus != "complete" && allocation.ClientStatus != "failed" {
-			active = append(active, allocation.JobID+"/"+allocation.ID[:min(8, len(allocation.ID))])
+	for _, allocation := range allocations {
+		switch allocation.ClientStatus {
+		case "complete", "failed", "lost":
+			continue
 		}
+		// An allocation told to stop still holds the node until its client status changes.
+		active = append(active, allocation.JobID+"/"+allocation.ID[:min(8, len(allocation.ID))])
 	}
 	return active, nil
 }
