@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,8 +34,16 @@ type server struct {
 	password  string
 	localCSRF string
 
+	now func() time.Time
+
 	mu       sync.Mutex
-	sessions map[string]string
+	sessions map[string]session
+	failures map[string]loginFailures
+}
+
+type session struct {
+	csrf    string
+	expires time.Time
 }
 
 type viewData struct {
@@ -102,7 +112,9 @@ func Serve(storeDir string, args []string) error {
 		exe:       exe,
 		cwd:       cwd,
 		password:  os.Getenv("POOLCTL_WEB_PASSWORD"),
-		sessions:  make(map[string]string),
+		now:       time.Now,
+		sessions:  make(map[string]session),
+		failures:  make(map[string]loginFailures),
 		localCSRF: randomToken(),
 	}
 	if s.password == "" && !isLoopbackAddr(addr) {
@@ -162,7 +174,15 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.FormValue("password")), []byte(s.password)) != 1 {
+	ok, wait := s.checkPassword(clientKey(r.RemoteAddr), r.FormValue("password"))
+	if wait > 0 {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		w.WriteHeader(http.StatusTooManyRequests)
+		s.render(w, viewData{NeedsLogin: true, Error: "too many failed logins; try again in " + wait.Round(time.Second).String(), PasswordSet: true, Addr: s.addr})
+		return
+	}
+	if !ok {
 		s.render(w, viewData{NeedsLogin: true, Error: "invalid password", PasswordSet: true, Addr: s.addr})
 		return
 	}
@@ -463,15 +483,24 @@ func (s *server) auth(r *http.Request) (bool, string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	csrf, ok := s.sessions[cookie.Value]
-	return ok, csrf
+	current, ok := s.sessions[cookie.Value]
+	if !ok {
+		return false, ""
+	}
+	if !s.now().Before(current.expires) {
+		delete(s.sessions, cookie.Value)
+		return false, ""
+	}
+	return true, current.csrf
 }
 
 func (s *server) createSession(w http.ResponseWriter) {
 	token := randomToken()
 	csrf := randomToken()
+	now := s.now()
 	s.mu.Lock()
-	s.sessions[token] = csrf
+	maps.DeleteFunc(s.sessions, func(_ string, old session) bool { return !now.Before(old.expires) })
+	s.sessions[token] = session{csrf: csrf, expires: now.Add(sessionLifetime)}
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name:     "poolctl_session",
@@ -480,7 +509,7 @@ func (s *server) createSession(w http.ResponseWriter) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   false,
-		MaxAge:   int((12 * time.Hour).Seconds()),
+		MaxAge:   int(sessionLifetime.Seconds()),
 	})
 }
 
