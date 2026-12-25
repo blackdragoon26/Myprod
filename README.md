@@ -93,11 +93,21 @@ The dashboard reads `.poolctl/config.yaml` and `.poolctl/state.yaml`, runs HTTP/
 - guard check
 - bundle render
 
-For local use, auth is disabled when bound to loopback. If binding to a public interface, set an admin password first:
+For local use, auth is disabled when bound to loopback. The dashboard speaks plain HTTP, so do not bind it to a public interface. To reach it from another machine, keep it on loopback and use an SSH tunnel:
 
 ```sh
-POOLCTL_WEB_PASSWORD='change-me' ./work/poolctl web --addr 0.0.0.0:8088
+ssh -L 8088:127.0.0.1:8088 USER@MACHINE_RUNNING_POOLCTL_WEB
 ```
+
+If it has to listen on another address, put a TLS proxy in front and set a long random password:
+
+```sh
+export POOLCTL_WEB_PASSWORD="$(openssl rand -base64 32)"
+echo "$POOLCTL_WEB_PASSWORD"
+./work/poolctl web --addr PRIVATE_IP:8088
+```
+
+Five wrong passwords from one address block its logins for 15 minutes. Behind a proxy all clients share that limit. Sessions end after 12 hours.
 
 The production control dashboard is:
 
